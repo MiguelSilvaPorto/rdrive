@@ -28,6 +28,10 @@ pub struct RemoteDrive {
     pub is_mounted: bool,
     pub mount_point: Option<String>,
     pub pid: Option<u32>,
+    /// OAuth remote whose config exists but has no valid token yet (e.g. the
+    /// browser login was cancelled or interrupted). Not mountable.
+    #[serde(default)]
+    pub needs_auth: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

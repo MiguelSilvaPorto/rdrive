@@ -57,7 +57,7 @@ pub struct RdriveApp {
 
 impl RdriveApp {
     pub fn new(cc: &eframe::CreationContext<'_>, init: AppInit) -> Self {
-        let _ = cc;
+        rdrive_ui::init(&cc.egui_ctx);
         let (tray, hotkey_manager, hotkey_id) = init_tray_and_hotkey();
         Self {
             vm: init.vm,

@@ -7,7 +7,15 @@ pub mod viewmodel;
 pub mod widgets;
 
 pub use viewmodel::ViewModel;
+use eframe::egui::{self, Color32, RichText, Stroke};
+use egui_phosphor::regular as ph;
 use rdrive_core::{ToastKind, UiAction};
+use widgets::{icon_button, nav_button, BtnKind};
+
+/// One-time UI initialisation (fonts/spacing). Call once before the first frame.
+pub fn init(ctx: &egui::Context) {
+    theme::init(ctx);
+}
 
 pub fn draw(ctx: &eframe::egui::Context, vm: &mut ViewModel) -> Vec<UiAction> {
     theme::apply_theme(ctx, vm.settings.theme);
@@ -16,7 +24,7 @@ pub fn draw(ctx: &eframe::egui::Context, vm: &mut ViewModel) -> Vec<UiAction> {
 
     draw_topbar(ctx, vm, &mut actions);
     draw_sidebar(ctx, vm, &mut actions);
-    eframe::egui::CentralPanel::default().show(ctx, |ui| {
+    egui::CentralPanel::default().show(ctx, |ui| {
         pages::draw_page(ui, vm, &mut actions);
     });
     pages::draw_modals(ctx, vm, &mut actions);
@@ -26,96 +34,126 @@ pub fn draw(ctx: &eframe::egui::Context, vm: &mut ViewModel) -> Vec<UiAction> {
     actions
 }
 
-fn draw_topbar(ctx: &eframe::egui::Context, vm: &mut ViewModel, actions: &mut Vec<UiAction>) {
-    use eframe::egui;
-    egui::TopBottomPanel::top("topbar").show(ctx, |ui| {
-        ui.add_space(4.0);
-        ui.horizontal(|ui| {
-            ui.label(egui::RichText::new("☁ Rdrive").strong().size(19.0));
-            ui.separator();
-
-            if vm.system.rclone_installed {
-                let version = vm
-                    .system
-                    .rclone_version
-                    .clone()
-                    .unwrap_or_else(|| "rclone".to_string());
-                ui.label(egui::RichText::new(version).small());
-            } else {
+fn draw_topbar(ctx: &egui::Context, vm: &mut ViewModel, actions: &mut Vec<UiAction>) {
+    let dark = ctx.style().visuals.dark_mode;
+    egui::TopBottomPanel::top("topbar")
+        .frame(
+            egui::Frame::new()
+                .fill(theme::header_fill(dark))
+                .inner_margin(egui::Margin::symmetric(16, 8))
+                .stroke(Stroke::new(1.0_f32, theme::card_border(dark))),
+        )
+        .show(ctx, |ui| {
+            ui.horizontal(|ui| {
                 ui.label(
-                    egui::RichText::new("rclone não instalado")
-                        .small()
-                        .color(theme::danger_color(ui.visuals().dark_mode)),
+                    RichText::new(format!("{}  Rdrive", ph::CLOUD))
+                        .strong()
+                        .size(19.0)
+                        .color(theme::accent()),
                 );
-            }
 
-            if vm.system.rclone_installed && !vm.system.fuse_installed {
-                ui.label(
-                    egui::RichText::new(format!("{} em falta", vm.system.mount_backend))
-                        .small()
-                        .color(theme::warn_color(ui.visuals().dark_mode)),
-                );
-            }
+                ui.add_space(6.0);
+                let sep_color = if dark {
+                    Color32::from_rgb(58, 64, 78)
+                } else {
+                    Color32::from_rgb(214, 220, 232)
+                };
+                ui.label(RichText::new("│").color(sep_color).size(16.0));
 
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let dark_now = ui.visuals().dark_mode;
-                if ui.button(if dark_now { "☀" } else { "🌙" }).on_hover_text("Alternar tema").clicked() {
-                    vm.settings.theme = if dark_now {
-                        rdrive_core::ThemePreference::Light
+                if vm.system.rclone_installed {
+                    let version = vm
+                        .system
+                        .rclone_version
+                        .clone()
+                        .unwrap_or_else(|| "rclone".to_string());
+                    ui.label(
+                        RichText::new(version)
+                            .small()
+                            .color(theme::muted_color(dark)),
+                    );
+                } else {
+                    ui.label(
+                        RichText::new("rclone não instalado")
+                            .small()
+                            .color(theme::danger_color(dark)),
+                    );
+                }
+
+                if vm.system.rclone_installed && !vm.system.fuse_installed {
+                    let label = format!("{} em falta", vm.system.mount_backend);
+                    let (bg, fg) = if dark {
+                        (
+                            Color32::from_rgb(66, 52, 22),
+                            Color32::from_rgb(245, 200, 110),
+                        )
                     } else {
-                        rdrive_core::ThemePreference::Dark
+                        (
+                            Color32::from_rgb(255, 243, 214),
+                            Color32::from_rgb(150, 100, 10),
+                        )
                     };
-                    actions.push(UiAction::SaveSettings {
-                        settings: vm.settings.clone(),
-                    });
+                    egui::Frame::new()
+                        .fill(bg)
+                        .corner_radius(egui::CornerRadius::same(10))
+                        .inner_margin(egui::Margin::symmetric(8, 3))
+                        .show(ui, |ui| {
+                            ui.label(RichText::new(label).small().strong().color(fg));
+                        });
                 }
-                if ui.button("＋ Nova nuvem").clicked() {
-                    let provider = vm
-                        .providers
-                        .first()
-                        .map(|p| p.id.clone())
-                        .unwrap_or_else(|| "drive".to_string());
-                    vm.new_cloud = Some(viewmodel::NewCloudDraft {
-                        name: String::new(),
-                        provider,
-                        busy: false,
-                    });
-                }
-                if ui.button("⟳ Atualizar").clicked() {
-                    actions.push(UiAction::RefreshAll);
-                }
-                if !vm.system.rclone_installed {
-                    let btn = ui.add_enabled(!vm.installing_rclone, egui::Button::new("Instalar rclone"));
-                    if btn.clicked() {
-                        vm.installing_rclone = true;
-                        actions.push(UiAction::InstallRclone);
+
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let dark_now = ui.visuals().dark_mode;
+                    let theme_icon = if dark_now { ph::SUN } else { ph::MOON };
+                    if icon_button(ui, theme_icon, "Alternar tema", BtnKind::Ghost).clicked() {
+                        vm.settings.theme = if dark_now {
+                            rdrive_core::ThemePreference::Light
+                        } else {
+                            rdrive_core::ThemePreference::Dark
+                        };
+                        actions.push(UiAction::SaveSettings {
+                            settings: vm.settings.clone(),
+                        });
                     }
-                }
+                    if icon_button(ui, ph::GEAR, "Definições", BtnKind::Ghost).clicked() {
+                        vm.page = viewmodel::Page::Settings;
+                    }
+                });
             });
         });
-        ui.add_space(4.0);
-    });
 }
 
-fn draw_sidebar(ctx: &eframe::egui::Context, vm: &mut ViewModel, _actions: &mut [UiAction]) {
-    use eframe::egui;
+fn draw_sidebar(ctx: &egui::Context, vm: &mut ViewModel, _actions: &mut [UiAction]) {
     use viewmodel::Page;
 
+    let dark = ctx.style().visuals.dark_mode;
+    let side_fill = if dark {
+        Color32::from_rgb(21, 23, 28)
+    } else {
+        Color32::from_rgb(250, 251, 254)
+    };
     egui::SidePanel::left("sidebar")
         .resizable(false)
-        .default_width(190.0)
+        .default_width(205.0)
+        .frame(
+            egui::Frame::new()
+                .fill(side_fill)
+                .inner_margin(egui::Margin::symmetric(10, 12))
+                .stroke(Stroke::NONE),
+        )
         .show(ctx, |ui| {
-            ui.add_space(8.0);
-            let items: [(Page, &str); 5] = [
-                (Page::Clouds, "☁  Nuvens"),
-                (Page::Explorer, "📂  Explorador"),
-                (Page::Transfers, "⇅  Transferências"),
-                (Page::Cache, "🗄  Cache"),
-                (Page::Settings, "⚙  Definições"),
+            widgets::section_label(ui, "NAVEGAÇÃO");
+            ui.add_space(2.0);
+
+            let items: [(Page, &str, &str); 5] = [
+                (Page::Clouds, ph::CLOUD, "Nuvens"),
+                (Page::Explorer, ph::FOLDER_OPEN, "Explorador"),
+                (Page::Transfers, ph::ARROWS_LEFT_RIGHT, "Transferências"),
+                (Page::Cache, ph::DATABASE, "Cache"),
+                (Page::Settings, ph::GEAR, "Definições"),
             ];
-            for (page, label) in items {
+            for (page, icon, label) in items {
                 let selected = vm.page == page;
-                let mut text = label.to_string();
+                let mut label_owned = label.to_string();
                 if page == Page::Transfers {
                     let running = vm
                         .transfers
@@ -123,45 +161,72 @@ fn draw_sidebar(ctx: &eframe::egui::Context, vm: &mut ViewModel, _actions: &mut 
                         .filter(|t| t.status == rdrive_core::TransferStatus::Running)
                         .count();
                     if running > 0 {
-                        text = format!("{label}  ({running})");
+                        label_owned = format!("{label}  ({running})");
                     }
                 }
-                if ui.selectable_label(selected, text).clicked() {
+                if nav_button(ui, icon, &label_owned, selected).clicked() {
                     vm.page = page;
                 }
+                ui.add_space(2.0);
             }
 
-            ui.add_space(12.0);
+            ui.add_space(14.0);
             ui.separator();
-            ui.add_space(6.0);
-            ui.label(egui::RichText::new("ESTADO").small().strong());
+            ui.add_space(8.0);
+            widgets::section_label(ui, "ESTADO");
+            ui.add_space(2.0);
             let mounted = vm.remotes.iter().filter(|r| r.is_mounted).count();
-            ui.label(format!("Nuvens: {}", vm.remotes.len()));
-            ui.label(format!("Montadas: {mounted}"));
-            ui.label(format!("Entradas em cache: {}", vm.cache.total_entries));
+            status_row(ui, dark, ph::CLOUD, &format!("Nuvens: {}", vm.remotes.len()));
+            status_row(
+                ui,
+                dark,
+                ph::HARD_DRIVES,
+                &format!("Montadas: {mounted}"),
+            );
+            status_row(
+                ui,
+                dark,
+                ph::STACK,
+                &format!("Cache: {} entradas", vm.cache.total_entries),
+            );
             ui.label(
-                egui::RichText::new(format!("Cache: {}", rdrive_core::format_bytes(vm.cache.total_size_bytes as u64)))
-                    .small(),
+                RichText::new(format!(
+                    "{} em metadados",
+                    rdrive_core::format_bytes(vm.cache.total_size_bytes as u64)
+                ))
+                .small()
+                .color(theme::muted_color(dark)),
             );
 
             ui.with_layout(egui::Layout::bottom_up(egui::Align::LEFT), |ui| {
-                ui.add_space(6.0);
+                ui.add_space(4.0);
                 ui.label(
-                    egui::RichText::new("Atalho global: Shift+Alt+D")
+                    RichText::new("Atalho global: Shift+Alt+D")
                         .small()
-                        .color(theme::muted_color(ui.visuals().dark_mode)),
+                        .color(theme::muted_color(dark)),
                 );
                 ui.label(
-                    egui::RichText::new("v0.2 — 100% Rust")
+                    RichText::new("v0.2 — 100% Rust")
                         .small()
-                        .color(theme::muted_color(ui.visuals().dark_mode)),
+                        .color(theme::muted_color(dark)),
                 );
             });
         });
 }
 
-fn draw_toasts(ctx: &eframe::egui::Context, vm: &ViewModel) {
-    use eframe::egui;
+fn status_row(ui: &mut egui::Ui, dark: bool, icon: &str, text: &str) {
+    ui.horizontal(|ui| {
+        ui.label(
+            RichText::new(icon)
+                .size(13.0)
+                .color(theme::muted_color(dark)),
+        );
+        ui.label(RichText::new(text).size(12.5));
+    });
+    ui.add_space(2.0);
+}
+
+fn draw_toasts(ctx: &egui::Context, vm: &ViewModel) {
     if vm.toasts.is_empty() {
         return;
     }
@@ -178,7 +243,15 @@ fn draw_toasts(ctx: &eframe::egui::Context, vm: &ViewModel) {
                 };
                 egui::Frame::popup(ui.style()).show(ui, |ui| {
                     ui.set_max_width(420.0);
-                    ui.label(egui::RichText::new(&toast.message).color(color));
+                    ui.horizontal(|ui| {
+                        let icon = match toast.kind {
+                            ToastKind::Info => ph::INFO,
+                            ToastKind::Success => ph::CHECK_CIRCLE,
+                            ToastKind::Error => ph::WARNING,
+                        };
+                        ui.label(RichText::new(icon).color(color).size(15.0));
+                        ui.label(RichText::new(&toast.message).color(color));
+                    });
                 });
             }
         });

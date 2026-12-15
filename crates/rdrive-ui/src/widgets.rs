@@ -1,4 +1,276 @@
+use crate::theme;
+use eframe::egui::{self, Color32, RichText, Stroke};
 use rdrive_core::{format_bytes, CloudCategory, CloudEntry};
+
+// ---------------------------------------------------------------------------
+// Buttons
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BtnKind {
+    Primary,
+    Secondary,
+    Ghost,
+    Danger,
+}
+
+struct Palette {
+    bg: Color32,
+    hover: Color32,
+    active: Color32,
+    border: Color32,
+    border_hover: Color32,
+    text: Color32,
+}
+
+fn palette(dark: bool, kind: BtnKind) -> Palette {
+    match (kind, dark) {
+        (BtnKind::Primary, _) => Palette {
+            bg: Color32::from_rgb(58, 116, 226),
+            hover: Color32::from_rgb(72, 132, 244),
+            active: Color32::from_rgb(46, 98, 200),
+            border: Color32::from_rgb(72, 132, 244),
+            border_hover: Color32::from_rgb(110, 160, 250),
+            text: Color32::WHITE,
+        },
+        (BtnKind::Secondary, true) => Palette {
+            bg: Color32::from_rgb(42, 47, 58),
+            hover: Color32::from_rgb(55, 62, 77),
+            active: Color32::from_rgb(66, 75, 93),
+            border: Color32::from_rgb(62, 69, 86),
+            border_hover: Color32::from_rgb(86, 96, 118),
+            text: Color32::from_rgb(228, 233, 243),
+        },
+        (BtnKind::Secondary, false) => Palette {
+            bg: Color32::from_rgb(255, 255, 255),
+            hover: Color32::from_rgb(240, 244, 251),
+            active: Color32::from_rgb(226, 233, 247),
+            border: Color32::from_rgb(204, 212, 226),
+            border_hover: Color32::from_rgb(166, 182, 210),
+            text: Color32::from_rgb(34, 40, 52),
+        },
+        (BtnKind::Ghost, true) => Palette {
+            bg: Color32::TRANSPARENT,
+            hover: Color32::from_rgb(44, 49, 61),
+            active: Color32::from_rgb(56, 63, 79),
+            border: Color32::TRANSPARENT,
+            border_hover: Color32::from_rgb(60, 66, 82),
+            text: Color32::from_rgb(214, 220, 234),
+        },
+        (BtnKind::Ghost, false) => Palette {
+            bg: Color32::TRANSPARENT,
+            hover: Color32::from_rgb(232, 237, 246),
+            active: Color32::from_rgb(218, 226, 241),
+            border: Color32::TRANSPARENT,
+            border_hover: Color32::from_rgb(210, 218, 233),
+            text: Color32::from_rgb(45, 52, 66),
+        },
+        (BtnKind::Danger, true) => Palette {
+            bg: Color32::from_rgb(58, 32, 36),
+            hover: Color32::from_rgb(82, 42, 48),
+            active: Color32::from_rgb(100, 50, 56),
+            border: Color32::from_rgb(108, 56, 63),
+            border_hover: Color32::from_rgb(148, 72, 80),
+            text: Color32::from_rgb(250, 170, 170),
+        },
+        (BtnKind::Danger, false) => Palette {
+            bg: Color32::from_rgb(255, 242, 242),
+            hover: Color32::from_rgb(255, 226, 226),
+            active: Color32::from_rgb(250, 208, 208),
+            border: Color32::from_rgb(238, 176, 176),
+            border_hover: Color32::from_rgb(222, 136, 136),
+            text: Color32::from_rgb(180, 38, 38),
+        },
+    }
+}
+
+fn apply_palette(ui: &mut egui::Ui, p: &Palette, enabled: bool) {
+    let dark = ui.visuals().dark_mode;
+    let text = if enabled {
+        p.text
+    } else if dark {
+        Color32::from_rgb(112, 119, 135)
+    } else {
+        Color32::from_rgb(150, 156, 170)
+    };
+    let (bg, hov, act, border) = if enabled {
+        (p.bg, p.hover, p.active, p.border)
+    } else {
+        let disabled = if dark {
+            Color32::from_rgb(36, 40, 49)
+        } else {
+            Color32::from_rgb(236, 239, 245)
+        };
+        let disabled_border = if dark {
+            Color32::from_rgb(50, 55, 67)
+        } else {
+            Color32::from_rgb(218, 223, 233)
+        };
+        (disabled, disabled, disabled, disabled_border)
+    };
+    let _ = p.border_hover;
+    let w = &mut ui.visuals_mut().widgets;
+    for (state, fill, stroke) in [
+        (&mut w.inactive, bg, border),
+        (&mut w.hovered, hov, if enabled { p.border_hover } else { border }),
+        (&mut w.active, act, if enabled { p.border_hover } else { border }),
+    ] {
+        state.weak_bg_fill = fill;
+        state.bg_fill = fill;
+        state.bg_stroke = Stroke::new(1.0_f32, stroke);
+        state.fg_stroke = Stroke::new(1.0_f32, text);
+        state.corner_radius = egui::CornerRadius::same(8);
+        state.expansion = 0.0;
+    }
+}
+
+/// Consistent rounded button with padding and hover states.
+pub fn button(ui: &mut egui::Ui, label: impl Into<String>, kind: BtnKind) -> egui::Response {
+    button_enabled(ui, label, kind, true)
+}
+
+pub fn button_enabled(
+    ui: &mut egui::Ui,
+    label: impl Into<String>,
+    kind: BtnKind,
+    enabled: bool,
+) -> egui::Response {
+    let label = label.into();
+    let dark = ui.visuals().dark_mode;
+    let p = palette(dark, kind);
+    let text_color = if enabled {
+        p.text
+    } else if dark {
+        Color32::from_rgb(112, 119, 135)
+    } else {
+        Color32::from_rgb(150, 156, 170)
+    };
+    ui.scope(|ui| {
+        apply_palette(ui, &p, enabled);
+        let btn = egui::Button::new(RichText::new(label).size(13.5).color(text_color))
+            .corner_radius(egui::CornerRadius::same(8))
+            .min_size(egui::vec2(0.0, 32.0));
+        ui.add_enabled(enabled, btn)
+    })
+    .inner
+}
+
+/// Square icon-only button with a tooltip.
+pub fn icon_button(
+    ui: &mut egui::Ui,
+    icon: &str,
+    tooltip: &str,
+    kind: BtnKind,
+) -> egui::Response {
+    let dark = ui.visuals().dark_mode;
+    let p = palette(dark, kind);
+    let text_color = p.text;
+    let icon = icon.to_string();
+    let resp = ui
+        .scope(|ui| {
+            apply_palette(ui, &p, true);
+            let btn = egui::Button::new(RichText::new(icon).size(16.0).color(text_color))
+                .corner_radius(egui::CornerRadius::same(8))
+                .min_size(egui::vec2(34.0, 32.0));
+            ui.add(btn)
+        })
+        .inner;
+    resp.on_hover_text(tooltip)
+}
+
+/// Full-width left-aligned sidebar navigation button.
+pub fn nav_button(ui: &mut egui::Ui, icon: &str, label: &str, selected: bool) -> egui::Response {
+    let dark = ui.visuals().dark_mode;
+    let width = ui.available_width();
+    let (rect, response) =
+        ui.allocate_exact_size(egui::vec2(width, 36.0), egui::Sense::click());
+    if ui.is_rect_visible(rect) {
+        let bg = if selected {
+            if dark {
+                Color32::from_rgb(34, 61, 104)
+            } else {
+                Color32::from_rgb(222, 235, 255)
+            }
+        } else if response.hovered() {
+            if dark {
+                Color32::from_rgb(38, 42, 52)
+            } else {
+                Color32::from_rgb(232, 236, 243)
+            }
+        } else {
+            Color32::TRANSPARENT
+        };
+        let text_color = if selected {
+            if dark {
+                Color32::from_rgb(238, 244, 255)
+            } else {
+                Color32::from_rgb(24, 82, 178)
+            }
+        } else {
+            ui.visuals().text_color()
+        };
+        let painter = ui.painter();
+        painter.rect_filled(rect, egui::CornerRadius::same(8), bg);
+        if selected {
+            let border = if dark {
+                Color32::from_rgb(58, 102, 172)
+            } else {
+                Color32::from_rgb(160, 196, 244)
+            };
+            painter.rect_stroke(
+                rect,
+                egui::CornerRadius::same(8),
+                Stroke::new(1.0_f32, border),
+                egui::StrokeKind::Inside,
+            );
+        }
+        let center_y = rect.center().y;
+        let icon_rect = painter.text(
+            egui::pos2(rect.left() + 12.0, center_y),
+            egui::Align2::LEFT_CENTER,
+            icon,
+            egui::FontId::proportional(16.0),
+            text_color,
+        );
+        painter.text(
+            egui::pos2(icon_rect.right() + 10.0, center_y),
+            egui::Align2::LEFT_CENTER,
+            label,
+            egui::FontId::proportional(14.0),
+            text_color,
+        );
+    }
+    response.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+/// Grouped card container with consistent radius, border and padding.
+pub fn card<R>(
+    ui: &mut egui::Ui,
+    add_contents: impl FnOnce(&mut egui::Ui) -> R,
+) -> egui::InnerResponse<R> {
+    let dark = ui.visuals().dark_mode;
+    egui::Frame::new()
+        .fill(theme::card_fill(dark))
+        .stroke(Stroke::new(1.0_f32, theme::card_border(dark)))
+        .corner_radius(egui::CornerRadius::same(12))
+        .inner_margin(egui::Margin::same(14))
+        .show(ui, add_contents)
+}
+
+/// Small muted section label (e.g. sidebar headings).
+pub fn section_label(ui: &mut egui::Ui, text: &str) {
+    let dark = ui.visuals().dark_mode;
+    ui.label(
+        RichText::new(text)
+            .size(11.0)
+            .strong()
+            .color(theme::muted_color(dark)),
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Icons / formatting helpers
+// ---------------------------------------------------------------------------
 
 pub fn provider_label(kind: &str) -> &'static str {
     match kind {
@@ -28,24 +300,15 @@ pub fn category_supported_for_provider(category: CloudCategory, kind: &str) -> b
 }
 
 pub fn entry_icon(entry: &CloudEntry) -> &'static str {
+    use egui_phosphor::regular as ph;
     if entry.is_dir {
-        "📁"
+        ph::FOLDER
     } else {
         let lower = entry.name.to_lowercase();
         if lower.ends_with(".md") || lower.ends_with(".txt") {
-            "📝"
-        } else if lower.ends_with(".png")
-            || lower.ends_with(".jpg")
-            || lower.ends_with(".jpeg")
-            || lower.ends_with(".gif")
-        {
-            "🖼"
-        } else if lower.ends_with(".mp4") || lower.ends_with(".mkv") || lower.ends_with(".mp3") {
-            "🎵"
-        } else if lower.ends_with(".zip") || lower.ends_with(".rar") || lower.ends_with(".7z") {
-            "🗜"
+            ph::FILE_TEXT
         } else {
-            "📄"
+            ph::FILE
         }
     }
 }
@@ -76,4 +339,3 @@ pub fn human_iso(iso: &str) -> String {
     }
     iso.replace('T', " ").chars().take(19).collect()
 }
-

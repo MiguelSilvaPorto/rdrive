@@ -1,106 +1,121 @@
 use crate::theme;
 use crate::viewmodel::{AboutModal, MountDraft, ViewModel};
-use crate::widgets::{kind_display_name, provider_label};
-use eframe::egui::{self, RichText};
+use crate::widgets::{
+    button, button_enabled, card, kind_display_name, provider_label, BtnKind,
+};
+use eframe::egui::{self, Color32, RichText};
+use egui_phosphor::regular as ph;
 use rdrive_core::{format_bytes, MountSettings, RemoteDrive, UiAction};
 use std::collections::BTreeMap;
 
 pub fn draw(ui: &mut egui::Ui, vm: &mut ViewModel, actions: &mut Vec<UiAction>) {
     let dark = ui.visuals().dark_mode;
-    ui.add_space(6.0);
+    ui.add_space(4.0);
     ui.horizontal(|ui| {
-        ui.heading("Nuvens");
+        ui.label(RichText::new("Nuvens").strong().size(24.0));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if ui.button("＋ Nova nuvem").clicked() {
-                let provider = vm
-                    .providers
-                    .first()
-                    .map(|p| p.id.clone())
-                    .unwrap_or_else(|| "drive".to_string());
-                vm.new_cloud = Some(crate::viewmodel::NewCloudDraft {
-                    name: String::new(),
-                    provider,
-                    busy: false,
-                });
+            if button(ui, format!("{}  Nova nuvem", ph::PLUS), BtnKind::Primary).clicked() {
+                open_new_cloud_modal(vm);
             }
-            if ui.button("⟳ Atualizar").clicked() {
+            if button(
+                ui,
+                format!("{}  Atualizar", ph::ARROW_CLOCKWISE),
+                BtnKind::Secondary,
+            )
+            .clicked()
+            {
                 actions.push(UiAction::RefreshAll);
             }
-            if ui.button("⚙ Cache VFS").clicked() {
+            if button(
+                ui,
+                format!("{}  Cache VFS", ph::DATABASE),
+                BtnKind::Secondary,
+            )
+            .clicked()
+            {
                 vm.page = crate::viewmodel::Page::Cache;
                 actions.push(UiAction::ScanVfsCache);
             }
         });
     });
-    ui.add_space(4.0);
+    ui.add_space(6.0);
 
     if !vm.system.rclone_installed {
-        ui.group(|ui| {
+        card(ui, |ui| {
+            ui.set_width(ui.available_width());
             ui.horizontal_wrapped(|ui| {
+                ui.label(
+                    RichText::new(ph::WARNING)
+                        .size(16.0)
+                        .color(theme::warn_color(dark)),
+                );
                 ui.label(
                     RichText::new("O rclone ainda não está instalado. É o motor necessário para aceder às nuvens.")
                         .color(theme::warn_color(dark)),
                 );
-                let btn = ui.add_enabled(!vm.installing_rclone, egui::Button::new("Instalar rclone"));
-                if btn.clicked() {
-                    vm.installing_rclone = true;
-                    actions.push(UiAction::InstallRclone);
-                }
                 if vm.installing_rclone {
                     ui.spinner();
                     ui.label("A instalar...");
+                } else if button(ui, "Instalar rclone", BtnKind::Primary).clicked() {
+                    vm.installing_rclone = true;
+                    actions.push(UiAction::InstallRclone);
                 }
             });
         });
-        ui.add_space(6.0);
+        ui.add_space(8.0);
     } else if !vm.system.fuse_installed {
-        ui.group(|ui| {
+        card(ui, |ui| {
+            ui.set_width(ui.available_width());
             ui.horizontal_wrapped(|ui| {
                 let hint = if vm.system.os == "windows" {
                     "O WinFsp não foi encontrado. Necessário para montar nuvens como discos no Windows."
                 } else {
                     "O fusermount (fuse3) não foi encontrado. Necessário para montar nuvens no Linux."
                 };
+                ui.label(
+                    RichText::new(ph::WARNING)
+                        .size(16.0)
+                        .color(theme::warn_color(dark)),
+                );
                 ui.label(RichText::new(hint).color(theme::warn_color(dark)));
-                if vm.system.os == "windows" && ui.button("Abrir winfsp.dev").clicked() {
+                if vm.system.os == "windows"
+                    && button(
+                        ui,
+                        format!("{}  Abrir winfsp.dev", ph::GLOBE),
+                        BtnKind::Secondary,
+                    )
+                    .clicked()
+                {
                     actions.push(UiAction::OpenUrl {
                         url: "https://winfsp.dev/".to_string(),
                     });
                 }
             });
         });
-        ui.add_space(6.0);
+        ui.add_space(8.0);
     }
 
     if vm.remotes.is_empty() {
-        ui.add_space(24.0);
+        ui.add_space(48.0);
         ui.vertical_centered(|ui| {
-            ui.label(RichText::new("☁").size(42.0));
-            ui.label(RichText::new("Nenhuma nuvem configurada").strong().size(17.0));
             ui.label(
-                RichText::new("Adicione uma conta (Google Drive, OneDrive, Dropbox, ...) para começar.")
+                RichText::new(ph::CLOUD)
+                    .size(52.0)
                     .color(theme::muted_color(dark)),
             );
-            ui.add_space(8.0);
-            ui.horizontal(|ui| {
-                let total_width = 260.0;
-                ui.add_space((ui.available_width() - total_width).max(0.0) / 2.0);
-                if ui.button("＋ Nova nuvem").clicked() {
-                    let provider = vm
-                        .providers
-                        .first()
-                        .map(|p| p.id.clone())
-                        .unwrap_or_else(|| "drive".to_string());
-                    vm.new_cloud = Some(crate::viewmodel::NewCloudDraft {
-                        name: String::new(),
-                        provider,
-                        busy: false,
-                    });
-                }
-                if ui.button("⟳ Atualizar").clicked() {
-                    actions.push(UiAction::RefreshAll);
-                }
-            });
+            ui.add_space(4.0);
+            ui.label(
+                RichText::new("Nenhuma nuvem configurada")
+                    .strong()
+                    .size(18.0),
+            );
+            ui.add_space(2.0);
+            ui.label(
+                RichText::new(
+                    "Use «Nova nuvem» para adicionar Google Drive, OneDrive, Dropbox e outros.",
+                )
+                .color(theme::muted_color(dark)),
+            );
         });
         return;
     }
@@ -118,21 +133,34 @@ pub fn draw(ui: &mut egui::Ui, vm: &mut ViewModel, actions: &mut Vec<UiAction>) 
         .auto_shrink([false, false])
         .show(ui, |ui| {
             for (kind, list) in grouped {
-                ui.add_space(6.0);
+                ui.add_space(4.0);
                 ui.label(
                     RichText::new(format!("{}  ·  {}", provider_label(&kind), list.len()))
                         .strong()
-                        .size(14.0)
+                        .size(13.0)
                         .color(theme::muted_color(dark)),
                 );
                 ui.add_space(2.0);
                 for remote in list {
                     draw_remote_card(ui, vm, actions, &remote, dark);
-                    ui.add_space(6.0);
+                    ui.add_space(8.0);
                 }
             }
             ui.add_space(12.0);
         });
+}
+
+fn open_new_cloud_modal(vm: &mut ViewModel) {
+    let provider = vm
+        .providers
+        .first()
+        .map(|p| p.id.clone())
+        .unwrap_or_else(|| "drive".to_string());
+    vm.new_cloud = Some(crate::viewmodel::NewCloudDraft {
+        name: String::new(),
+        provider,
+        busy: false,
+    });
 }
 
 fn draw_remote_card(
@@ -142,22 +170,71 @@ fn draw_remote_card(
     remote: &RemoteDrive,
     dark: bool,
 ) {
-    ui.group(|ui| {
+    card(ui, |ui| {
         ui.set_width(ui.available_width());
-        ui.horizontal(|ui| {
+
+        ui.horizontal_wrapped(|ui| {
+            ui.label(
+                RichText::new(ph::CLOUD)
+                    .size(18.0)
+                    .color(theme::accent()),
+            );
             ui.label(RichText::new(&remote.name).strong().size(16.0));
             ui.label(
                 RichText::new(kind_display_name(&remote.r#type))
                     .small()
                     .color(theme::muted_color(dark)),
             );
-            if remote.is_mounted {
+
+            if remote.needs_auth {
+                let (bg, fg) = if dark {
+                    (
+                        Color32::from_rgb(66, 52, 22),
+                        Color32::from_rgb(245, 200, 110),
+                    )
+                } else {
+                    (
+                        Color32::from_rgb(255, 243, 214),
+                        Color32::from_rgb(150, 100, 10),
+                    )
+                };
+                egui::Frame::new()
+                    .fill(bg)
+                    .corner_radius(egui::CornerRadius::same(10))
+                    .inner_margin(egui::Margin::symmetric(8, 3))
+                    .show(ui, |ui| {
+                        ui.label(
+                            RichText::new(format!("{} Login não concluído", ph::WARNING))
+                                .small()
+                                .strong()
+                                .color(fg),
+                        );
+                    });
+            } else if remote.is_mounted {
                 let mount_point = remote.mount_point.clone().unwrap_or_default();
-                ui.label(
-                    RichText::new(format!("● Montado em {mount_point}"))
-                        .small()
-                        .color(theme::success_color(dark)),
-                );
+                let (bg, fg) = if dark {
+                    (
+                        Color32::from_rgb(24, 58, 40),
+                        Color32::from_rgb(120, 220, 155),
+                    )
+                } else {
+                    (
+                        Color32::from_rgb(225, 247, 233),
+                        Color32::from_rgb(25, 130, 70),
+                    )
+                };
+                egui::Frame::new()
+                    .fill(bg)
+                    .corner_radius(egui::CornerRadius::same(10))
+                    .inner_margin(egui::Margin::symmetric(8, 3))
+                    .show(ui, |ui| {
+                        ui.label(
+                            RichText::new(format!("● Montado em {mount_point}"))
+                                .small()
+                                .strong()
+                                .color(fg),
+                        );
+                    });
             } else {
                 ui.label(
                     RichText::new("○ Desmontado")
@@ -167,11 +244,20 @@ fn draw_remote_card(
             }
         });
 
+        if remote.needs_auth {
+            ui.add_space(4.0);
+            ui.label(
+                RichText::new("A autorização OAuth não foi concluída (este remote ainda não tem token de acesso). Volte a autenticar ou remova-o — não é possível montar nem explorar enquanto o login não terminar.")
+                    .small()
+                    .color(theme::warn_color(dark)),
+            );
+        }
+
         if let Some(about) = vm.about_map.get(&remote.name).cloned() {
             if let Some(total) = about.total.filter(|t| *t > 0) {
                 let used = about.used.unwrap_or(0).max(0) as f32;
                 let fraction = (used / total as f32).clamp(0.0, 1.0);
-                ui.add_space(4.0);
+                ui.add_space(6.0);
                 ui.horizontal(|ui| {
                     ui.add(egui::ProgressBar::new(fraction).show_percentage());
                     let used_txt = format_bytes(about.used.unwrap_or(0).max(0) as u64);
@@ -180,14 +266,18 @@ fn draw_remote_card(
                         .free
                         .map(|f| format!(" · {} livres", format_bytes(f.max(0) as u64)))
                         .unwrap_or_default();
-                    ui.label(RichText::new(format!("{used_txt} de {total_txt}{free_txt}")).small());
+                    ui.label(
+                        RichText::new(format!("{used_txt} de {total_txt}{free_txt}")).small(),
+                    );
                 });
             } else if let Some(used) = about.used {
-                ui.label(RichText::new(format!("Usado: {}", format_bytes(used.max(0) as u64))).small());
+                ui.label(
+                    RichText::new(format!("Usado: {}", format_bytes(used.max(0) as u64))).small(),
+                );
             }
         }
 
-        ui.add_space(6.0);
+        ui.add_space(10.0);
         let saved_settings: MountSettings = vm
             .settings
             .mount_settings
@@ -209,33 +299,72 @@ fn draw_remote_card(
         };
 
         ui.horizontal_wrapped(|ui| {
-            if remote.is_mounted {
-                if ui.button("⏏ Desmontar").clicked() {
+            if remote.needs_auth {
+                if button(
+                    ui,
+                    format!("{}  Reautenticar", ph::ARROW_CLOCKWISE),
+                    BtnKind::Primary,
+                )
+                .clicked()
+                {
+                    actions.push(UiAction::ReconnectRemote {
+                        remote: remote.name.clone(),
+                    });
+                }
+            } else if remote.is_mounted {
+                if button(
+                    ui,
+                    format!("{}  Desmontar", ph::EJECT),
+                    BtnKind::Secondary,
+                )
+                .clicked()
+                {
                     actions.push(UiAction::UnmountRemote {
                         remote: remote.name.clone(),
                     });
                 }
+                if let Some(mount_point) = remote.mount_point.clone() {
+                    if button(
+                        ui,
+                        format!("{}  Abrir pasta", ph::FOLDER_OPEN),
+                        BtnKind::Secondary,
+                    )
+                    .clicked()
+                    {
+                        actions.push(UiAction::OpenUrl { url: mount_point });
+                    }
+                }
             } else {
-                let btn = ui
-                    .button("▶ Montar")
-                    .on_hover_text(details_tooltip.clone());
-                if btn.clicked() {
+                let mount_btn = button(ui, format!("{}  Montar", ph::PLAY), BtnKind::Primary)
+                    .on_hover_text(details_tooltip);
+                if mount_btn.clicked() {
                     actions.push(UiAction::MountRemote {
                         remote: remote.name.clone(),
                         settings: saved_settings.clone(),
                     });
                 }
             }
-            if let Some(mount_point) = remote.mount_point.clone() {
-                if ui.button("🗂 Abrir pasta").clicked() {
-                    actions.push(UiAction::OpenUrl { url: mount_point });
-                }
-            }
-            if ui.button("📂 Explorar").clicked() {
+
+            let usable = !remote.needs_auth;
+            if button_enabled(
+                ui,
+                format!("{}  Explorar", ph::FOLDER),
+                BtnKind::Secondary,
+                usable,
+            )
+            .clicked()
+            {
                 let action = vm.open_explorer(&remote.name);
                 actions.push(action);
             }
-            if ui.button("💾 Armazenamento").clicked() {
+            if button_enabled(
+                ui,
+                format!("{}  Armazenamento", ph::CHART_PIE_SLICE),
+                BtnKind::Ghost,
+                usable,
+            )
+            .clicked()
+            {
                 vm.about_modal = Some(AboutModal {
                     remote: remote.name.clone(),
                     loading: true,
@@ -246,11 +375,23 @@ fn draw_remote_card(
                     remote: remote.name.clone(),
                 });
             }
-            if ui.button("⚙ Definições").clicked() {
+            if button(
+                ui,
+                format!("{}  Definições", ph::GEAR),
+                BtnKind::Ghost,
+            )
+            .clicked()
+            {
                 vm.mount_modal = Some(MountDraft::new(remote.name.clone(), saved_settings.clone()));
             }
-            let remove_btn = ui.add_enabled(!remote.is_mounted, egui::Button::new("🗑 Remover"));
-            if remove_btn.clicked() {
+            if button_enabled(
+                ui,
+                format!("{}  Remover", ph::TRASH),
+                BtnKind::Danger,
+                !remote.is_mounted,
+            )
+            .clicked()
+            {
                 vm.confirm_delete_remote = Some(remote.name.clone());
             }
         });

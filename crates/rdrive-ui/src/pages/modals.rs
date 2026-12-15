@@ -1,6 +1,8 @@
 use crate::theme;
 use crate::viewmodel::ViewModel;
+use crate::widgets::{button, button_enabled, BtnKind};
 use eframe::egui::{self, RichText};
+use egui_phosphor::regular as ph;
 use rdrive_core::{format_bytes, ToastKind, UiAction};
 
 fn mode_description(mode: &str) -> &'static str {
@@ -25,15 +27,20 @@ pub fn draw(ctx: &egui::Context, vm: &mut ViewModel, actions: &mut Vec<UiAction>
             .resizable(false)
             .show(ctx, |ui| {
                 ui.set_max_width(480.0);
-                ui.label(RichText::new("☁ Rdrive").strong().size(20.0));
+                ui.label(
+                    RichText::new(format!("{}  Rdrive", ph::CLOUD))
+                        .strong()
+                        .size(20.0)
+                        .color(theme::accent()),
+                );
                 ui.add_space(6.0);
                 ui.label("Monte as suas nuvens (Google Drive, OneDrive, Dropbox, ...) como pastas/discos locais usando o rclone.");
                 ui.add_space(4.0);
-                ui.label("• Adicione uma nuvem em «Nova nuvem» (autorização no navegador).");
+                ui.label("• Adicione uma nuvem em «Nova nuvem» e conclua o login no navegador.");
                 ui.label("• Monte-a e explore os ficheiros, lixeira e transferências na app.");
                 ui.label("• Feche a janela para continuar em segundo plano no tray (atalho Shift+Alt+D).");
-                ui.add_space(8.0);
-                if ui.button("Começar").clicked() {
+                ui.add_space(10.0);
+                if button(ui, format!("{}  Começar", ph::PLAY), BtnKind::Primary).clicked() {
                     vm.settings.onboarding_done = true;
                     actions.push(UiAction::SaveSettings {
                         settings: vm.settings.clone(),
@@ -123,14 +130,21 @@ pub fn draw(ctx: &egui::Context, vm: &mut ViewModel, actions: &mut Vec<UiAction>
                 ui.checkbox(&mut draft.settings.keep_mounted, "Manter sempre montado (auto-remontar se cair)");
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {
-                    if ui.button("Cancelar").clicked() {
-                        open = false;
+                    if !mount_modal_mounted
+                        && button(
+                            ui,
+                            format!("{}  Guardar e montar", ph::PLAY),
+                            BtnKind::Primary,
+                        )
+                        .clicked()
+                    {
+                        save_and_mount = true;
                     }
-                    if ui.button("Guardar").clicked() {
+                    if button(ui, "Guardar", BtnKind::Secondary).clicked() {
                         save = true;
                     }
-                    if !mount_modal_mounted && ui.button("Guardar e montar").clicked() {
-                        save_and_mount = true;
+                    if button(ui, "Cancelar", BtnKind::Ghost).clicked() {
+                        open = false;
                     }
                 });
             });
@@ -214,20 +228,18 @@ pub fn draw(ctx: &egui::Context, vm: &mut ViewModel, actions: &mut Vec<UiAction>
                     });
                 }
                 ui.horizontal(|ui| {
-                    if ui
-                        .add_enabled(!draft.busy, egui::Button::new("Cancelar"))
-                        .clicked()
-                    {
-                        open = false;
-                    }
-                    if ui
-                        .add_enabled(
-                            !draft.busy && !draft.name.trim().is_empty(),
-                            egui::Button::new("Autorizar"),
-                        )
-                        .clicked()
+                    if button_enabled(
+                        ui,
+                        format!("{}  Autorizar no navegador", ph::GLOBE),
+                        BtnKind::Primary,
+                        !draft.busy && !draft.name.trim().is_empty(),
+                    )
+                    .clicked()
                     {
                         submit = true;
+                    }
+                    if button_enabled(ui, "Cancelar", BtnKind::Secondary, !draft.busy).clicked() {
+                        open = false;
                     }
                 });
             });
@@ -269,14 +281,18 @@ pub fn draw(ctx: &egui::Context, vm: &mut ViewModel, actions: &mut Vec<UiAction>
                 );
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {
-                    if ui.button("Cancelar").clicked() {
-                        open = false;
-                    }
-                    if ui
-                        .add_enabled(!name.trim().is_empty(), egui::Button::new("Criar"))
-                        .clicked()
+                    if button_enabled(
+                        ui,
+                        format!("{}  Criar", ph::FOLDER_PLUS),
+                        BtnKind::Primary,
+                        !name.trim().is_empty(),
+                    )
+                    .clicked()
                     {
                         create = true;
+                    }
+                    if button(ui, "Cancelar", BtnKind::Ghost).clicked() {
+                        open = false;
                     }
                 });
             });
@@ -327,16 +343,11 @@ pub fn draw(ctx: &egui::Context, vm: &mut ViewModel, actions: &mut Vec<UiAction>
                 }
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {
-                    if ui.button("Cancelar").clicked() {
-                        open = false;
-                    }
-                    if ui
-                        .add(egui::Button::new(
-                            RichText::new("🗑 Eliminar").color(theme::danger_color(dark)),
-                        ))
-                        .clicked()
-                    {
+                    if button(ui, format!("{}  Eliminar", ph::TRASH), BtnKind::Danger).clicked() {
                         confirm = true;
+                    }
+                    if button(ui, "Cancelar", BtnKind::Secondary).clicked() {
+                        open = false;
                     }
                 });
             });
@@ -377,16 +388,11 @@ pub fn draw(ctx: &egui::Context, vm: &mut ViewModel, actions: &mut Vec<UiAction>
                 ));
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {
-                    if ui.button("Cancelar").clicked() {
-                        open = false;
-                    }
-                    if ui
-                        .add(egui::Button::new(
-                            RichText::new("Remover").color(theme::danger_color(dark)),
-                        ))
-                        .clicked()
-                    {
+                    if button(ui, format!("{}  Remover", ph::TRASH), BtnKind::Danger).clicked() {
                         confirm = true;
+                    }
+                    if button(ui, "Cancelar", BtnKind::Secondary).clicked() {
+                        open = false;
                     }
                 });
             });
@@ -418,16 +424,11 @@ pub fn draw(ctx: &egui::Context, vm: &mut ViewModel, actions: &mut Vec<UiAction>
                 ));
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {
-                    if ui.button("Cancelar").clicked() {
-                        open = false;
-                    }
-                    if ui
-                        .add(egui::Button::new(
-                            RichText::new("Esvaziar").color(theme::danger_color(dark)),
-                        ))
-                        .clicked()
-                    {
+                    if button(ui, format!("{}  Esvaziar", ph::TRASH), BtnKind::Danger).clicked() {
                         confirm = true;
+                    }
+                    if button(ui, "Cancelar", BtnKind::Secondary).clicked() {
+                        open = false;
                     }
                 });
             });
@@ -471,22 +472,47 @@ pub fn draw(ctx: &egui::Context, vm: &mut ViewModel, actions: &mut Vec<UiAction>
             );
             ui.add_space(4.0);
             ui.horizontal(|ui| {
-                ui.selectable_value(&mut draft.move_instead, false, "Copiar");
-                ui.selectable_value(&mut draft.move_instead, true, "Mover");
+                if button(
+                    ui,
+                    format!("{}  Copiar", ph::COPY),
+                    if draft.move_instead {
+                        BtnKind::Secondary
+                    } else {
+                        BtnKind::Primary
+                    },
+                )
+                .clicked()
+                {
+                    draft.move_instead = false;
+                }
+                if button(
+                    ui,
+                    format!("{}  Mover", ph::ARROW_RIGHT),
+                    if draft.move_instead {
+                        BtnKind::Primary
+                    } else {
+                        BtnKind::Secondary
+                    },
+                )
+                .clicked()
+                {
+                    draft.move_instead = true;
+                }
             });
             ui.add_space(6.0);
             ui.horizontal(|ui| {
-                if ui.button("Cancelar").clicked() {
-                    open = false;
-                }
-                if ui
-                    .add_enabled(
-                        !draft.destination.trim().is_empty(),
-                        egui::Button::new("Confirmar"),
-                    )
-                    .clicked()
+                if button_enabled(
+                    ui,
+                    format!("{}  Confirmar", ph::CHECK),
+                    BtnKind::Primary,
+                    !draft.destination.trim().is_empty(),
+                )
+                .clicked()
                 {
                     confirm = true;
+                }
+                if button(ui, "Cancelar", BtnKind::Secondary).clicked() {
+                    open = false;
                 }
             });
         });
@@ -595,7 +621,8 @@ pub fn draw(ctx: &egui::Context, vm: &mut ViewModel, actions: &mut Vec<UiAction>
                         egui::Label::new(RichText::new(link).monospace()).selectable(true),
                     );
                     ui.add_space(4.0);
-                    if ui.button("Copiar link").clicked() {
+                    if button(ui, format!("{}  Copiar link", ph::COPY), BtnKind::Primary).clicked()
+                    {
                         copy_link = Some(link.clone());
                     }
                 }

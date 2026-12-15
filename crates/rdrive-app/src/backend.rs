@@ -171,7 +171,28 @@ async fn handle_action(backend: Arc<Backend>, action: UiAction) {
                     backend.toast(ToastKind::Success, msg);
                     backend.refresh_remotes().await;
                 }
-                Err(e) => backend.send_error(e),
+                Err(e) => {
+                    backend.send_error(e);
+                    // A failed/cancelled OAuth may have left (or just cleaned
+                    // up) a partial config entry: refresh the list.
+                    backend.refresh_remotes().await;
+                }
+            }
+        }
+        UiAction::ReconnectRemote { remote } => {
+            backend.toast(
+                ToastKind::Info,
+                format!("A abrir autorização para '{remote}' no navegador..."),
+            );
+            match rdrive_rclone::reconnect_remote(&remote).await {
+                Ok(msg) => {
+                    backend.toast(ToastKind::Success, msg);
+                    backend.refresh_remotes().await;
+                }
+                Err(e) => {
+                    backend.send_error(e);
+                    backend.refresh_remotes().await;
+                }
             }
         }
         UiAction::DeleteRemote { remote } => {
@@ -203,6 +224,13 @@ async fn handle_action(backend: Arc<Backend>, action: UiAction) {
             backend.send_snapshot_scan().await;
         }
         UiAction::MountRemote { remote, settings } => {
+            if rdrive_rclone::needs_auth(&remote).await {
+                backend.send_error(format!(
+                    "Login não concluído para '{remote}'. Use «Reautenticar» antes de montar."
+                ));
+                backend.refresh_remotes().await;
+                return;
+            }
             backend.config.set_mount_settings(&remote, settings.clone());
             let vfs = Backend::vfs_config_for(&settings);
             backend.cache.update_vfs_config(vfs.clone());

@@ -103,7 +103,57 @@ pub fn list_oauth_providers() -> Vec<CloudProvider> {
     .collect()
 }
 
+/// Providers created through our OAuth wizard whose config must contain a
+/// token (or credentials) before the remote is usable.
+const OAUTH_TYPES: &[&str] = &[
+    "drive",
+    "onedrive",
+    "dropbox",
+    "box",
+    "pcloud",
+    "yandex",
+    "google photos",
+    "hidrive",
+    "mega",
+];
+
+async fn config_dump() -> serde_json::Map<String, serde_json::Value> {
+    match run_rclone(&["config", "dump"]).await {
+        Ok(out) => serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(&out)
+            .unwrap_or_default(),
+        Err(_) => serde_json::Map::new(),
+    }
+}
+
+fn entry_needs_auth(kind: &str, entry: Option<&serde_json::Value>) -> bool {
+    if !OAUTH_TYPES.contains(&kind) {
+        return false;
+    }
+    // If we can't read the config entry, don't block the remote.
+    let Some(entry) = entry else {
+        return false;
+    };
+    if kind == "mega" {
+        let has_user = entry
+            .get("user")
+            .and_then(|v| v.as_str())
+            .is_some_and(|s| !s.trim().is_empty());
+        let has_pass = entry
+            .get("pass")
+            .and_then(|v| v.as_str())
+            .is_some_and(|s| !s.trim().is_empty());
+        return !(has_user && has_pass);
+    }
+    let token = entry
+        .get("token")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim();
+    token.is_empty()
+}
+
 /// Lists configured remotes (without mount state; the mount manager enriches).
+/// Remotes whose OAuth login never completed are flagged with `needs_auth`.
 pub async fn list_remotes() -> Result<Vec<RemoteDrive>, String> {
     let output = command()
         .arg("listremotes")
@@ -117,6 +167,7 @@ pub async fn list_remotes() -> Result<Vec<RemoteDrive>, String> {
         return Err(format!("Erro ao listar remotes: {}", err.trim()));
     }
 
+    let dump = config_dump().await;
     let stdout = String::from_utf8_lossy(&output.stdout);
     let mut remotes = Vec::new();
     for line in stdout.lines() {
@@ -129,15 +180,90 @@ pub async fn list_remotes() -> Result<Vec<RemoteDrive>, String> {
             .get(1)
             .map(|s| s.to_string())
             .unwrap_or_else(|| "unknown".to_string());
+        let needs_auth = entry_needs_auth(&kind, dump.get(&name));
         remotes.push(RemoteDrive {
             name,
             r#type: kind,
             is_mounted: false,
             mount_point: None,
             pid: None,
+            needs_auth,
         });
     }
     Ok(remotes)
+}
+
+/// Returns true when the remote exists in the config but has no usable
+/// credentials/token yet (incomplete OAuth login).
+pub async fn needs_auth(remote: &str) -> bool {
+    let dump = config_dump().await;
+    let Some(entry) = dump.get(remote) else {
+        return false;
+    };
+    let kind = entry
+        .get("type")
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    entry_needs_auth(kind, Some(entry))
+}
+
+/// Re-runs rclone's OAuth flow for an existing remote whose login was never
+/// completed (or whose token expired).
+pub async fn reconnect_remote(remote: &str) -> Result<String, String> {
+    let remote_trimmed = remote.trim().trim_end_matches(':').to_string();
+    if remote_trimmed.is_empty() {
+        return Err("Remote inválido.".to_string());
+    }
+    let target = format!("{remote_trimmed}:");
+    let child = command()
+        .arg("config")
+        .arg("reconnect")
+        .arg(&target)
+        .arg("--auto-confirm")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("Falha ao iniciar rclone config reconnect: {e}"))?;
+
+    let output =
+        match tokio::time::timeout(Duration::from_secs(180), child.wait_with_output()).await {
+            Ok(res) => res.map_err(|e| format!("Erro ao aguardar autorização: {e}"))?,
+            Err(_) => {
+                return Err(
+                    "Tempo esgotado aguardando autorização no navegador. Tente novamente."
+                        .to_string(),
+                )
+            }
+        };
+
+    if !output.status.success() {
+        let err = String::from_utf8_lossy(&output.stderr);
+        let out = String::from_utf8_lossy(&output.stdout);
+        let msg = if !err.trim().is_empty() {
+            err.trim().to_string()
+        } else {
+            out.trim().to_string()
+        };
+        return Err(format!(
+            "Falha ao autenticar '{remote_trimmed}': {msg}"
+        ));
+    }
+
+    // Confirm the token was actually stored.
+    let dump = config_dump().await;
+    let kind = dump
+        .get(&remote_trimmed)
+        .and_then(|e| e.get("type"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    if entry_needs_auth(kind, dump.get(&remote_trimmed)) {
+        return Err(format!(
+            "A autorização de '{remote_trimmed}' não foi concluída. Tente novamente."
+        ));
+    }
+
+    Ok(format!("Nuvem '{remote_trimmed}' autenticada com sucesso."))
 }
 
 pub async fn create_remote_oauth(name: String, provider: String) -> Result<String, String> {
@@ -157,7 +283,14 @@ pub async fn create_remote_oauth(name: String, provider: String) -> Result<Strin
         return Err(format!("Já existe um remote chamado '{name}'."));
     }
 
-    let child = command()
+    // rclone writes the remote entry before OAuth finishes; if the user closes
+    // the browser or the flow fails we must remove that half-created entry so
+    // it doesn't show up as a mountable cloud.
+    let cleanup_partial = || async {
+        let _ = run_rclone(&["config", "delete", &name]).await;
+    };
+
+    let child = match command()
         .arg("config")
         .arg("create")
         .arg(&name)
@@ -167,23 +300,50 @@ pub async fn create_remote_oauth(name: String, provider: String) -> Result<Strin
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .map_err(|e| format!("Falha ao iniciar rclone config create: {e}"))?;
+    {
+        Ok(child) => child,
+        Err(e) => {
+            cleanup_partial().await;
+            return Err(format!("Falha ao iniciar rclone config create: {e}"));
+        }
+    };
 
     let output = match tokio::time::timeout(Duration::from_secs(180), child.wait_with_output()).await
     {
-        Ok(res) => res.map_err(|e| format!("Erro ao aguardar autorização: {e}"))?,
+        Ok(Ok(res)) => res,
+        Ok(Err(e)) => {
+            cleanup_partial().await;
+            return Err(format!("Erro ao aguardar autorização: {e}"));
+        }
         Err(_) => {
+            cleanup_partial().await;
             return Err(
-                "Tempo esgotado aguardando autorização no navegador. Tente novamente.".to_string(),
-            )
+                "Tempo esgotado aguardando autorização no navegador. O login não foi concluído e a nuvem não foi adicionada."
+                    .to_string(),
+            );
         }
     };
 
     if !output.status.success() {
+        cleanup_partial().await;
         let err = String::from_utf8_lossy(&output.stderr);
+        let out = String::from_utf8_lossy(&output.stdout);
+        let detail = if !err.trim().is_empty() {
+            err.trim().to_string()
+        } else {
+            out.trim().to_string()
+        };
         return Err(format!(
-            "Falha ao autorizar '{name}': {}. Verifique se o provedor suporta OAuth automático (ex.: Google Drive, Dropbox, OneDrive).",
-            err.trim()
+            "Login não concluído para '{name}': {detail}"
+        ));
+    }
+
+    // Double-check that a usable token was actually stored before keeping it.
+    let dump = config_dump().await;
+    if entry_needs_auth(&provider, dump.get(&name)) {
+        cleanup_partial().await;
+        return Err(format!(
+            "O login de '{name}' não foi concluído (sem autorização válida). A nuvem não foi adicionada."
         ));
     }
 

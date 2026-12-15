@@ -21,6 +21,9 @@ pub enum UiAction {
     DeleteRemote {
         remote: String,
     },
+    ReconnectRemote {
+        remote: String,
+    },
     MountRemote {
         remote: String,
         settings: MountSettings,
