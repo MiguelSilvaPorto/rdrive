@@ -335,6 +335,47 @@ pub fn draw(ctx: &egui::Context, vm: &mut ViewModel, actions: &mut Vec<UiAction>
                     }
                 }
 
+                if is_oauth {
+                    ui.add_space(4.0);
+                    egui::CollapsingHeader::new("Credenciais OAuth próprias (opcional)")
+                        .default_open(false)
+                        .show(ui, |ui| {
+                            ui.label(
+                                RichText::new("Para o ecrã de login do Google mostrar «Rdrive» e o ícone da app em vez de «rclone», use um Client ID/Secret do seu próprio projeto Google Cloud (ver docs/GOOGLE_OAUTH.md).")
+                                    .small()
+                                    .color(theme::muted_color(ui.visuals().dark_mode)),
+                            );
+                            ui.add_space(4.0);
+                            egui::Grid::new("new-cloud-oauth-grid")
+                                .num_columns(2)
+                                .spacing([10.0, 6.0])
+                                .show(ui, |ui| {
+                                    ui.label("Client ID:");
+                                    ui.add_enabled(
+                                        !busy,
+                                        egui::TextEdit::singleline(&mut draft.client_id)
+                                            .hint_text("ex.: 123456-abc.apps.googleusercontent.com")
+                                            .desired_width(260.0),
+                                    );
+                                    ui.end_row();
+                                    ui.label("Client Secret:");
+                                    ui.add_enabled(
+                                        !busy,
+                                        egui::TextEdit::singleline(&mut draft.client_secret)
+                                            .hint_text("GOCSPX-...")
+                                            .password(true)
+                                            .desired_width(260.0),
+                                    );
+                                    ui.end_row();
+                                });
+                            ui.label(
+                                RichText::new("Deixe em branco para usar o Client ID partilhado do rclone (mostra «rclone» no login).")
+                                    .small()
+                                    .color(theme::muted_color(ui.visuals().dark_mode)),
+                            );
+                        });
+                }
+
                 let options_ready = required_options.iter().all(|opt| {
                     draft
                         .option_values
@@ -389,9 +430,8 @@ pub fn draw(ctx: &egui::Context, vm: &mut ViewModel, actions: &mut Vec<UiAction>
             open = false;
         }
         if submit {
-            let options: Vec<(String, String)> = providers
-                .iter()
-                .find(|p| p.id == draft.provider)
+            let selected_provider = providers.iter().find(|p| p.id == draft.provider);
+            let mut options: Vec<(String, String)> = selected_provider
                 .map(|p| {
                     p.options
                         .iter()
@@ -408,6 +448,16 @@ pub fn draw(ctx: &egui::Context, vm: &mut ViewModel, actions: &mut Vec<UiAction>
                         .collect()
                 })
                 .unwrap_or_default();
+            if selected_provider.is_some_and(|p| p.oauth) {
+                let client_id = draft.client_id.trim();
+                if !client_id.is_empty() {
+                    options.push(("client_id".to_string(), client_id.to_string()));
+                }
+                let client_secret = draft.client_secret.trim();
+                if !client_secret.is_empty() {
+                    options.push(("client_secret".to_string(), client_secret.to_string()));
+                }
+            }
             draft.busy = true;
             actions.push(UiAction::CreateRemote {
                 name: draft.name.trim().to_string(),

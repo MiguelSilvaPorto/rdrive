@@ -86,3 +86,4 @@ cargo build -p rdrive-app --release  # release
 
 - [`docs/CHANGELOG.md`](docs/CHANGELOG.md) — histórico de alterações.
 - [`docs/HANDOFF.md`](docs/HANDOFF.md) — notas técnicas.
+- [`docs/GOOGLE_OAUTH.md`](docs/GOOGLE_OAUTH.md) — como mostrar o nome/ícone do Rdrive no login do Google (Client ID próprio).

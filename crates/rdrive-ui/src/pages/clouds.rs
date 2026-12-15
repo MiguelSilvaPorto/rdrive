@@ -183,6 +183,8 @@ fn open_new_cloud_modal(vm: &mut ViewModel) {
         provider,
         provider_filter: String::new(),
         option_values: std::collections::HashMap::new(),
+        client_id: String::new(),
+        client_secret: String::new(),
         busy: false,
     });
 }

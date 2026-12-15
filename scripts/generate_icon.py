@@ -277,6 +277,11 @@ def main() -> None:
     write_variant(light, "icon-light")
     write_variant(dark, "icon-dark")
 
+    # Logo for the Google Cloud OAuth consent screen (120x120 px, square).
+    light.resize((120, 120), Image.Resampling.LANCZOS).save(
+        OUT_DIR / "oauth-logo-120.png"
+    )
+
     # Generic aliases (light version).
     light.save(OUT_DIR / "icon.png")
     light.resize((256, 256), Image.Resampling.LANCZOS).save(
