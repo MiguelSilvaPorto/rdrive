@@ -13,6 +13,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 use sysinfo::{Pid, ProcessesToUpdate, System};
+use tokio::process::Child;
 
 pub const AUTH_CANCELLED: &str = "Autenticação cancelada.";
 
@@ -483,17 +484,78 @@ pub async fn ensure_onedrive_drive_config(remote: &str) -> Result<bool, String> 
     if drive_id.is_empty() || drive_type.is_empty() {
         return Err("o OneDrive não devolveu drive_id/drive_type.".to_string());
     }
-    run_rclone(&[
-        "config",
-        "update",
+    // Write directly to rclone.conf: `rclone config update` on an OAuth
+    // backend re-runs the interactive backend config state machine (and can
+    // hang waiting for terminal input), which we must avoid here.
+    set_config_values(
         remote,
-        "drive_id",
-        &drive_id,
-        "drive_type",
-        &drive_type,
-    ])
+        &[("drive_id", &drive_id), ("drive_type", &drive_type)],
+    )
     .await?;
     Ok(true)
+}
+
+/// Updates/inserts keys in a remote section of rclone.conf without invoking
+/// rclone's interactive configuration flow.
+async fn set_config_values(remote: &str, values: &[(&str, &str)]) -> Result<(), String> {
+    let path = rclone_config_path()
+        .await
+        .ok_or_else(|| "Ficheiro rclone.conf não encontrado.".to_string())?;
+    let content = tokio::fs::read_to_string(&path)
+        .await
+        .map_err(|e| format!("Falha ao ler {}: {e}", path.display()))?;
+    if content.starts_with("RCLONE_ENCRYPT") {
+        return Err(
+            "A configuração do rclone está encriptada; completa-a com `rclone config`."
+                .to_string(),
+        );
+    }
+    let newline = if content.contains("\r\n") { "\r\n" } else { "\n" };
+    let mut lines: Vec<String> = content.lines().map(|l| l.to_string()).collect();
+    let header = format!("[{remote}]");
+    let Some(start) = lines.iter().position(|l| l.trim() == header) else {
+        return Err(format!("Remote '{remote}' não encontrado em rclone.conf."));
+    };
+    let mut end = lines.len();
+    for (i, line) in lines.iter().enumerate().skip(start + 1) {
+        if line.trim_start().starts_with('[') {
+            end = i;
+            break;
+        }
+    }
+    for (key, value) in values {
+        let mut found = false;
+        for line in lines.iter_mut().take(end).skip(start + 1) {
+            let trimmed = line.trim_start();
+            if let Some(rest) = trimmed.strip_prefix(key) {
+                let rest = rest.trim_start();
+                if rest.starts_with('=') || rest.starts_with(':') {
+                    *line = format!("{key} = {value}");
+                    found = true;
+                    break;
+                }
+            }
+        }
+        if !found {
+            lines.insert(end, format!("{key} = {value}"));
+            end += 1;
+        }
+    }
+    let mut out = lines.join(newline);
+    if content.ends_with('\n') {
+        out.push_str(newline);
+    }
+    let tmp = path.with_extension("conf.tmp");
+    tokio::fs::write(&tmp, out.as_bytes())
+        .await
+        .map_err(|e| format!("Falha ao escrever {}: {e}", tmp.display()))?;
+    if tokio::fs::rename(&tmp, &path).await.is_err() {
+        tokio::fs::copy(&tmp, &path)
+            .await
+            .map_err(|e| format!("Falha ao atualizar {}: {e}", path.display()))?;
+        let _ = tokio::fs::remove_file(&tmp).await;
+    }
+    Ok(())
 }
 
 /// Returns true when the remote exists in the config but is not usable yet
@@ -617,6 +679,117 @@ async fn prepare_oauth_port() -> Result<(), String> {
     Ok(())
 }
 
+enum AuthWaitResult {
+    Exited {
+        success: bool,
+        stdout: Vec<u8>,
+        stderr: Vec<u8>,
+    },
+    /// Token was written to the config but rclone's interactive config state
+    /// machine stayed open waiting for terminal answers (e.g. OneDrive asks
+    /// which drive to use after OAuth). The child was stopped by us.
+    TokenDetected,
+}
+
+/// Waits for an OAuth helper process to finish. Some backends (OneDrive,
+/// SharePoint) complete OAuth and save the token, then keep the process open
+/// in a terminal question state machine which never finishes with
+/// `--auto-confirm` + stdin=null; for those we detect the stored token and
+/// stop the helper ourselves so the app can continue and finish the config.
+async fn wait_for_auth_child(
+    mut child: Child,
+    remote: &str,
+    kind: &str,
+    cancelled: &Arc<AtomicBool>,
+    previous_token: Option<String>,
+) -> Result<AuthWaitResult, String> {
+    let stdout = child.stdout.take();
+    let stderr = child.stderr.take();
+    let out_buf = Arc::new(Mutex::new(Vec::<u8>::new()));
+    let err_buf = Arc::new(Mutex::new(Vec::<u8>::new()));
+    let out_task = stdout.map(|mut s| {
+        let buf = Arc::clone(&out_buf);
+        tokio::spawn(async move {
+            let mut v = Vec::new();
+            let _ = s.read_to_end(&mut v).await;
+            *buf.lock().unwrap() = v;
+        })
+    });
+    let err_task = stderr.map(|mut s| {
+        let buf = Arc::clone(&err_buf);
+        tokio::spawn(async move {
+            let mut v = Vec::new();
+            let _ = s.read_to_end(&mut v).await;
+            *buf.lock().unwrap() = v;
+        })
+    });
+
+    let started = tokio::time::Instant::now();
+    let supports_token_poll = matches!(kind, "onedrive" | "sharepoint");
+    let mut token_seen_at: Option<tokio::time::Instant> = None;
+
+    let finish_readers = |out_task: Option<tokio::task::JoinHandle<()>>,
+                          err_task: Option<tokio::task::JoinHandle<()>>| async move {
+        if let Some(t) = out_task {
+            let _ = t.await;
+        }
+        if let Some(t) = err_task {
+            let _ = t.await;
+        }
+    };
+
+    loop {
+        if let Some(status) = child
+            .try_wait()
+            .map_err(|e| format!("Erro ao aguardar autorização: {e}"))?
+        {
+            finish_readers(out_task, err_task).await;
+            let stdout = out_buf.lock().unwrap().clone();
+            let stderr = err_buf.lock().unwrap().clone();
+            return Ok(AuthWaitResult::Exited {
+                success: status.success(),
+                stdout,
+                stderr,
+            });
+        }
+        if cancelled.load(Ordering::SeqCst) {
+            let _ = child.kill().await;
+            let _ = child.wait().await;
+            finish_readers(out_task, err_task).await;
+            return Err(AUTH_CANCELLED.to_string());
+        }
+        if supports_token_poll && token_seen_at.is_none() {
+            let dump = config_dump().await;
+            if let Some(entry) = dump.get(remote) {
+                let token_now = entry_value(entry, "token");
+                let changed = !token_now.trim().is_empty()
+                    && previous_token.as_deref() != Some(token_now.as_str());
+                if changed {
+                    token_seen_at = Some(tokio::time::Instant::now());
+                }
+            }
+        }
+        if let Some(seen) = token_seen_at {
+            // Give rclone a moment to exit on its own if it is going to.
+            if seen.elapsed() >= Duration::from_millis(600) {
+                let _ = child.kill().await;
+                let _ = child.wait().await;
+                finish_readers(out_task, err_task).await;
+                return Ok(AuthWaitResult::TokenDetected);
+            }
+        }
+        if started.elapsed() >= Duration::from_secs(180) {
+            let _ = child.kill().await;
+            let _ = child.wait().await;
+            finish_readers(out_task, err_task).await;
+            return Err(
+                "Tempo esgotado aguardando autorização no navegador. Tente novamente.".to_string(),
+            );
+        }
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+}
+
 /// Re-runs rclone's OAuth flow for an existing remote whose login was never
 /// completed (or whose token expired).
 pub async fn reconnect_remote(remote: &str) -> Result<String, String> {
@@ -626,6 +799,16 @@ pub async fn reconnect_remote(remote: &str) -> Result<String, String> {
     }
     prepare_oauth_port().await?;
     let target = format!("{remote_trimmed}:");
+    let dump_before = config_dump().await;
+    let previous_token = dump_before
+        .get(&remote_trimmed)
+        .map(|e| entry_value(e, "token"));
+    let kind_before = dump_before
+        .get(&remote_trimmed)
+        .and_then(|e| e.get("type"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
     let child = command()
         .arg("config")
         .arg("reconnect")
@@ -637,30 +820,30 @@ pub async fn reconnect_remote(remote: &str) -> Result<String, String> {
         .spawn()
         .map_err(|e| format!("Falha ao iniciar rclone config reconnect: {e}"))?;
     let cancelled = register_active_auth(child.id().unwrap_or(0));
+    if cancelled.load(Ordering::SeqCst) {
+        // Cancelled while spawning: kill immediately.
+        cancel_active_auth();
+    }
 
-    let output =
-        match tokio::time::timeout(Duration::from_secs(180), child.wait_with_output()).await {
-            Ok(res) => {
-                clear_active_auth(&cancelled);
-                res.map_err(|e| format!("Erro ao aguardar autorização: {e}"))?
-            }
-            Err(_) => {
-                clear_active_auth(&cancelled);
-                return Err(
-                    "Tempo esgotado aguardando autorização no navegador. Tente novamente."
-                        .to_string(),
-                );
-            }
-        };
-
+    let wait_result =
+        wait_for_auth_child(child, &remote_trimmed, &kind_before, &cancelled, previous_token)
+            .await;
+    clear_active_auth(&cancelled);
+    let wait_result = match wait_result {
+        Ok(res) => res,
+        Err(e) => return Err(e),
+    };
     if cancelled.load(Ordering::SeqCst) {
         return Err(AUTH_CANCELLED.to_string());
     }
-    if !output.status.success() {
-        let msg = compact_rclone_error(&output.stderr, &output.stdout);
-        return Err(format!(
-            "Falha ao autenticar '{remote_trimmed}': {msg}"
-        ));
+    if let AuthWaitResult::Exited {
+        success: false,
+        stdout,
+        stderr,
+    } = wait_result
+    {
+        let msg = compact_rclone_error(&stderr, &stdout);
+        return Err(format!("Falha ao autenticar '{remote_trimmed}': {msg}"));
     }
 
     // Confirm the token was actually stored.
@@ -746,40 +929,33 @@ pub async fn create_remote(
     };
     let cancelled = register_active_auth(child.id().unwrap_or(0));
 
-    let output = match tokio::time::timeout(Duration::from_secs(180), child.wait_with_output()).await
-    {
-        Ok(Ok(res)) => {
-            clear_active_auth(&cancelled);
-            res
-        }
-        Ok(Err(e)) => {
-            clear_active_auth(&cancelled);
-            cleanup_partial().await;
-            if cancelled.load(Ordering::SeqCst) {
-                return Err(AUTH_CANCELLED.to_string());
-            }
-            return Err(format!("Erro ao aguardar autorização: {e}"));
-        }
-        Err(_) => {
-            clear_active_auth(&cancelled);
-            cleanup_partial().await;
-            if cancelled.load(Ordering::SeqCst) {
-                return Err(AUTH_CANCELLED.to_string());
-            }
-            return Err(
-                "Tempo esgotado aguardando autorização no navegador. O login não foi concluído e a nuvem não foi adicionada."
-                    .to_string(),
-            );
-        }
-    };
-
+    let wait_result =
+        wait_for_auth_child(child, &name, &provider, &cancelled, None).await;
+    clear_active_auth(&cancelled);
     if cancelled.load(Ordering::SeqCst) {
         cleanup_partial().await;
         return Err(AUTH_CANCELLED.to_string());
     }
-    if !output.status.success() {
+    let wait_result = match wait_result {
+        Ok(res) => res,
+        Err(e) => {
+            cleanup_partial().await;
+            if e == AUTH_CANCELLED {
+                return Err(e);
+            }
+            return Err(format!(
+                "{e} O login não foi concluído e a nuvem não foi adicionada."
+            ));
+        }
+    };
+    if let AuthWaitResult::Exited {
+        success: false,
+        stdout,
+        stderr,
+    } = wait_result
+    {
         cleanup_partial().await;
-        let detail = compact_rclone_error(&output.stderr, &output.stdout);
+        let detail = compact_rclone_error(&stderr, &stdout);
         return Err(if is_oauth {
             format!("Login não concluído para '{name}': {detail}")
         } else {
