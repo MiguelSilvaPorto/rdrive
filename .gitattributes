@@ -1,0 +1,5 @@
+# Keep GitHub language statistics focused on the Rust application itself.
+scripts/* linguist-documentation
+assets/** linguist-documentation
+docs/** linguist-documentation
+Cargo.lock linguist-generated
