@@ -95,6 +95,8 @@ struct ThemeAnim {
     /// 0.0 = fully dark, 1.0 = fully light.
     blend: f32,
     initialized: bool,
+    applied: bool,
+    last_applied_blend: f32,
     last: std::time::Instant,
 }
 
@@ -102,6 +104,8 @@ thread_local! {
     static THEME_ANIM: std::cell::RefCell<ThemeAnim> = std::cell::RefCell::new(ThemeAnim {
         blend: 0.0,
         initialized: false,
+        applied: false,
+        last_applied_blend: f32::NAN,
         last: std::time::Instant::now(),
     });
 }
@@ -124,7 +128,7 @@ pub fn apply_theme(ctx: &egui::Context, pref: ThemePreference) {
     let target_dark = effective_dark(ctx, pref);
     let target = if target_dark { 0.0 } else { 1.0 };
 
-    let blend = THEME_ANIM.with(|cell| {
+    let (blend, needs_apply) = THEME_ANIM.with(|cell| {
         let mut anim = cell.borrow_mut();
         let now = std::time::Instant::now();
         if !anim.initialized {
@@ -146,9 +150,21 @@ pub fn apply_theme(ctx: &egui::Context, pref: ThemePreference) {
                 }
             }
         }
-        anim.blend
+        let needs_apply = !anim.applied
+            || anim.last_applied_blend.is_nan()
+            || (anim.blend - anim.last_applied_blend).abs() > 0.00001;
+        if needs_apply {
+            anim.applied = true;
+            anim.last_applied_blend = anim.blend;
+        }
+        (anim.blend, needs_apply)
     });
 
+    // Once the transition settles, stop rebuilding/reapplying the visuals
+    // every frame (important for smooth window dragging and lower idle CPU).
+    if !needs_apply {
+        return;
+    }
     let t = smoothstep(blend);
     let dark = build_visuals(true);
     let light = build_visuals(false);

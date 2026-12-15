@@ -195,7 +195,18 @@ impl eframe::App for RdriveApp {
         }
 
         self.update_tray_tooltip();
-        ctx.request_repaint_after(Duration::from_millis(200));
+
+        // While the pointer is moving or dragging (e.g. moving a modal/window),
+        // repaint immediately at display rate instead of waiting for the idle
+        // polling timer, so windows follow the cursor without lag.
+        let pointer_active = ctx.input(|i| {
+            i.pointer.any_down() || i.pointer.delta() != egui::Vec2::ZERO
+        });
+        if pointer_active {
+            ctx.request_repaint();
+        } else {
+            ctx.request_repaint_after(Duration::from_millis(200));
+        }
     }
 }
 

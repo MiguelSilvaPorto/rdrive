@@ -45,12 +45,9 @@ notify = "6"
 # Faster incremental builds for debug binaries while keeping dependencies optimized
 # enough for a smooth egui UI.
 [profile.dev]
-opt-level = 0
+opt-level = 1
 debug = 1
 incremental = true
-
-[profile.dev.package."*"]
-opt-level = 1
 
 [profile.release]
 codegen-units = 1
