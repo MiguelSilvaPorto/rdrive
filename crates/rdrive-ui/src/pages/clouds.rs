@@ -211,6 +211,12 @@ fn draw_remote_card(
         .iter()
         .any(|p| p.id == remote.r#type && p.oauth);
     let auth_busy = vm.auth_busy.as_deref() == Some(remote.name.as_str());
+    let saved_for_status = vm
+        .settings
+        .mount_settings
+        .get(&remote.name)
+        .cloned()
+        .unwrap_or_default();
     card(ui, |ui| {
         ui.set_width(ui.available_width());
 
@@ -265,11 +271,22 @@ fn draw_remote_card(
                     .corner_radius(egui::CornerRadius::same(10))
                     .inner_margin(egui::Margin::symmetric(8, 3))
                     .show(ui, |ui| {
+                        let mode_label = if cfg!(windows) {
+                            if saved_for_status.network_mode {
+                                " · Unidade de rede"
+                            } else {
+                                " · Disco local"
+                            }
+                        } else {
+                            ""
+                        };
                         ui.label(
-                            RichText::new(format!("● Montado em {mount_point}"))
-                                .small()
-                                .strong()
-                                .color(fg),
+                            RichText::new(format!(
+                                "● Montado em {mount_point}{mode_label}"
+                            ))
+                            .small()
+                            .strong()
+                            .color(fg),
                         );
                     });
             } else {

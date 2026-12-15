@@ -4,6 +4,23 @@ use std::process::{Command, Stdio};
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
+#[link(name = "shell32")]
+extern "system" {
+    fn SHChangeNotify(
+        event_id: i32,
+        flags: u32,
+        item1: *const std::ffi::c_void,
+        item2: *const std::ffi::c_void,
+    );
+}
+
+fn refresh_explorer() {
+    // SHCNE_ASSOCCHANGED: ask Explorer to refresh drive/network listings.
+    unsafe {
+        SHChangeNotify(0x0800_0000, 0, std::ptr::null(), std::ptr::null());
+    }
+}
+
 pub fn mount_backend_available() -> bool {
     winfsp_installed()
 }
@@ -113,4 +130,16 @@ pub fn unmount(mount_point: &Path, pid: u32, network_mode: bool) {
             delete_network_mapping(&letter);
         }
     }
+    // Wait (bounded) until the drive letter is released so an immediate
+    // remount of the same letter does not fail.
+    if let Some(letter) = drive_letter_of(mount_point) {
+        let probe = format!("{letter}\\");
+        for _ in 0..30 {
+            if !Path::new(&probe).exists() && !crate::process_alive(pid) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+    }
+    refresh_explorer();
 }

@@ -333,16 +333,33 @@ async fn handle_action(backend: Arc<Backend>, action: UiAction) {
                 backend.refresh_remotes().await;
                 return;
             }
-            if backend.mounts.mount_point(&remote).is_some() {
+            backend.toast(ToastKind::Info, format!("A remontar '{remote}'..."));
+            let previous_mount = backend.mounts.mount_point(&remote);
+            if previous_mount.is_some() {
                 if let Err(e) = backend.mounts.unmount(&remote).await {
                     backend.send_error(format!("Falha ao desmontar antes de remontar: {e}"));
+                    backend.refresh_remotes().await;
                     return;
                 }
             }
             backend.config.set_mount_settings(&remote, settings.clone());
             let vfs = Backend::vfs_config_for(&settings);
             backend.cache.update_vfs_config(vfs.clone());
-            match backend.mounts.mount(&remote, &settings, &vfs).await {
+            // Keep the same mount point/letter when remounting, so switching
+            // between network drive and local disk does not shuffle letters.
+            let mut effective = settings.clone();
+            let has_custom = effective
+                .custom_mount_point
+                .as_deref()
+                .map(|s| !s.trim().is_empty())
+                .unwrap_or(false);
+            if !has_custom {
+                if let Some(prev) = previous_mount {
+                    effective.custom_mount_point =
+                        Some(prev.to_string_lossy().to_string());
+                }
+            }
+            match backend.mounts.mount(&remote, &effective, &vfs).await {
                 Ok(msg) => {
                     backend.toast(ToastKind::Success, msg);
                     backend.refresh_remotes().await;
