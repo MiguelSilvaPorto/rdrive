@@ -273,6 +273,9 @@ pub struct StorageUsageItem {
     pub bytes: Option<u64>,
     /// True while a folder's total size is still being calculated.
     pub pending: bool,
+    /// True when the size came from the metadata cache.
+    #[serde(default)]
+    pub from_cache: bool,
 }
 
 // ---------------------------------------------------------------------------

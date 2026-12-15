@@ -1190,7 +1190,7 @@ pub fn draw(ctx: &egui::Context, vm: &mut ViewModel, actions: &mut Vec<UiAction>
                     }
                 });
                 ui.label(
-                    RichText::new("Tamanhos das pastas calculados progressivamente e guardados em cache; clique numa pasta para entrar.")
+                    RichText::new("Tamanhos das pastas calculados progressivamente e guardados em cache (10 min); os marcados com «cache» vieram da cache. Clique numa pasta para entrar.")
                         .small()
                         .color(theme::muted_color(dark)),
                 );
@@ -1296,6 +1296,14 @@ pub fn draw(ctx: &egui::Context, vm: &mut ViewModel, actions: &mut Vec<UiAction>
                                     }
                                 } else {
                                     ui.label(name_text);
+                                }
+                                if item.from_cache && !item.pending {
+                                    ui.label(
+                                        RichText::new(format!("{} cache", ph::DATABASE))
+                                            .size(10.5)
+                                            .color(theme::muted_color(dark)),
+                                    )
+                                    .on_hover_text("Tamanho obtido da cache de metadados");
                                 }
                                 ui.with_layout(
                                     egui::Layout::right_to_left(egui::Align::Center),

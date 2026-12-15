@@ -363,18 +363,32 @@ impl Explorer {
         tx: UnboundedSender<BackendEvent>,
     ) {
         let parent = path.trim_matches('/').to_string();
-        let entries = match rdrive_rclone::list_cloud_files(&remote, &parent, CloudCategory::MyDrive)
-            .await
+        // Cache the folder listing too, so reopening the storage view is fast.
+        let listing_key = CacheKey::listing(&remote, &parent, CloudCategory::MyDrive);
+        let listing_policy = policy_for(&listing_key);
+        let entries = match self
+            .cache
+            .lookup::<Vec<CloudEntry>>(&listing_key, force_refresh)
         {
-            Ok(e) => e,
-            Err(e) => {
-                let _ = tx.send(BackendEvent::StorageAnalysisDone {
-                    request_id,
-                    remote,
-                    path: parent,
-                    error: Some(e),
-                });
-                return;
+            Lookup::Fresh { value, .. } | Lookup::Stale { value, .. } => value,
+            Lookup::Missing => {
+                match rdrive_rclone::list_cloud_files(&remote, &parent, CloudCategory::MyDrive)
+                    .await
+                {
+                    Ok(e) => {
+                        self.cache.store(listing_key, &e, listing_policy);
+                        e
+                    }
+                    Err(e) => {
+                        let _ = tx.send(BackendEvent::StorageAnalysisDone {
+                            request_id,
+                            remote,
+                            path: parent,
+                            error: Some(e),
+                        });
+                        return;
+                    }
+                }
             }
         };
 
@@ -401,6 +415,7 @@ impl Explorer {
                                 is_dir: true,
                                 bytes: Some(value),
                                 pending: false,
+                                from_cache: true,
                             },
                         });
                     }
@@ -415,6 +430,7 @@ impl Explorer {
                                 is_dir: true,
                                 bytes: None,
                                 pending: true,
+                                from_cache: false,
                             },
                         });
                         pending_dirs.push((entry.name, key, policy, full_path));
@@ -431,6 +447,7 @@ impl Explorer {
                         is_dir: false,
                         bytes: Some(entry.size.max(0) as u64),
                         pending: false,
+                        from_cache: false,
                     },
                 });
             }
@@ -469,6 +486,7 @@ impl Explorer {
                         is_dir: true,
                         bytes,
                         pending,
+                        from_cache: false,
                     },
                 });
             }));

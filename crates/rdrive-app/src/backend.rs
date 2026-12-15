@@ -382,7 +382,7 @@ async fn handle_action(backend: Arc<Backend>, action: UiAction) {
                 .await;
         }
         UiAction::RefreshAbout { remote } => {
-            let (about, provenance) = backend.explorer.get_about(&remote, true).await;
+            let (about, provenance) = backend.explorer.get_about(&remote, false).await;
             let _ = backend.tx.send(BackendEvent::About {
                 remote,
                 about,
