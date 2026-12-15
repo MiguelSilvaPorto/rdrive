@@ -1,8 +1,8 @@
 use crate::theme;
 use crate::viewmodel::ViewModel;
 use crate::widgets::{
-    button, button_enabled, icon_button, provider_fallback_icon, provider_icon,
-    provider_icon_texture, BtnKind,
+    button, button_enabled, free_drive_letters, icon_button, provider_fallback_icon,
+    provider_icon, provider_icon_texture, BtnKind,
 };
 use eframe::egui::{self, RichText};
 use egui_phosphor::regular as ph;
@@ -162,6 +162,64 @@ pub fn draw(ctx: &egui::Context, vm: &mut ViewModel, actions: &mut Vec<UiAction>
                         ui.end_row();
 
                         if is_windows {
+                            ui.label("Letra da unidade:");
+                            ui.horizontal(|ui| {
+                                let current = {
+                                    let t = draft.mount_point_text.trim();
+                                    let bytes = t.as_bytes();
+                                    if bytes.len() == 2
+                                        && bytes[0].is_ascii_alphabetic()
+                                        && bytes[1] == b':'
+                                    {
+                                        Some(t.to_uppercase())
+                                    } else {
+                                        None
+                                    }
+                                };
+                                let free = free_drive_letters();
+                                let selected_text = current
+                                    .clone()
+                                    .unwrap_or_else(|| "Automático (livre)".to_string());
+                                egui::ComboBox::from_id_salt("mount-drive-letter")
+                                    .selected_text(selected_text)
+                                    .width(142.0)
+                                    .show_ui(ui, |ui| {
+                                        if ui
+                                            .selectable_label(
+                                                current.is_none(),
+                                                "Automático (próxima livre)",
+                                            )
+                                            .clicked()
+                                        {
+                                            draft.mount_point_text.clear();
+                                        }
+                                        for letter in &free {
+                                            let value = format!("{letter}:");
+                                            let selected =
+                                                current.as_deref() == Some(value.as_str());
+                                            if ui
+                                                .selectable_label(
+                                                    selected,
+                                                    format!("{letter}:  (livre)"),
+                                                )
+                                                .clicked()
+                                            {
+                                                draft.mount_point_text = value;
+                                            }
+                                        }
+                                        if let Some(cur) = &current {
+                                            let letter = cur.chars().next().unwrap_or('?');
+                                            if !free.contains(&letter) {
+                                                let _ = ui.selectable_label(
+                                                    true,
+                                                    format!("{cur}  (atual)"),
+                                                );
+                                            }
+                                        }
+                                    });
+                            });
+                            ui.end_row();
+
                             ui.label("Nome do volume:");
                             ui.add(
                                 egui::TextEdit::singleline(&mut draft.volname_text)

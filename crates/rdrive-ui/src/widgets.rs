@@ -347,6 +347,32 @@ pub fn card<R>(
         .show(ui, add_contents)
 }
 
+#[cfg(windows)]
+#[link(name = "kernel32")]
+extern "system" {
+    fn GetLogicalDrives() -> u32;
+}
+
+/// Free Windows drive letters (from Z down to D) that can be used as mount
+/// points.
+pub fn free_drive_letters() -> Vec<char> {
+    #[cfg(windows)]
+    {
+        let mask = unsafe { GetLogicalDrives() };
+        ('D'..='Z')
+            .rev()
+            .filter(|c| {
+                let bit = *c as u8 - b'A';
+                mask & (1u32 << bit) == 0
+            })
+            .collect()
+    }
+    #[cfg(not(windows))]
+    {
+        Vec::new()
+    }
+}
+
 /// Small muted section label (e.g. sidebar headings).
 pub fn section_label(ui: &mut egui::Ui, text: &str) {
     let dark = ui.visuals().dark_mode;
