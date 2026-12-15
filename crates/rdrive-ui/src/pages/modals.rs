@@ -14,6 +14,15 @@ fn mode_description(mode: &str) -> &'static str {
     }
 }
 
+fn mode_short(mode: &str) -> &'static str {
+    match mode {
+        "off" => "off — sem cache",
+        "minimal" => "minimal — mínimo",
+        "writes" => "writes — escritas",
+        _ => "full — total (recomendado)",
+    }
+}
+
 pub fn draw(ctx: &egui::Context, vm: &mut ViewModel, actions: &mut Vec<UiAction>) {
     let dark = ctx.style().visuals.dark_mode;
 
@@ -76,28 +85,27 @@ pub fn draw(ctx: &egui::Context, vm: &mut ViewModel, actions: &mut Vec<UiAction>
             .open(&mut open_win)
             .collapsible(false)
             .resizable(false)
+            .default_width(392.0)
+            .max_width(420.0)
             .show(ctx, |ui| {
-                ui.set_max_width(460.0);
+                ui.spacing_mut().item_spacing = egui::vec2(8.0, 5.0);
+                ui.set_max_width(380.0);
                 egui::Grid::new("mount-settings-grid")
                     .num_columns(2)
-                    .spacing([10.0, 6.0])
+                    .spacing([8.0, 5.0])
                     .show(ui, |ui| {
                         ui.label("Ponto de montagem:");
                         ui.add(
                             egui::TextEdit::singleline(&mut draft.mount_point_text)
-                                .hint_text("automático (ex.: R: ou ~/Rdrive/nome)")
-                                .desired_width(260.0),
+                                .hint_text("automático (ex.: R:)")
+                                .desired_width(180.0),
                         );
                         ui.end_row();
 
-                        ui.label("Modo cache VFS:");
+                        ui.label("Cache VFS:");
                         egui::ComboBox::from_id_salt("mount-vfs-mode")
-                            .selected_text(format!(
-                                "{} — {}",
-                                draft.settings.vfs_cache_mode,
-                                mode_description(&draft.settings.vfs_cache_mode)
-                            ))
-                            .width(260.0)
+                            .selected_text(mode_short(&draft.settings.vfs_cache_mode))
+                            .width(180.0)
                             .show_ui(ui, |ui| {
                                 for mode in ["off", "minimal", "writes", "full"] {
                                     ui.selectable_value(
@@ -109,34 +117,37 @@ pub fn draw(ctx: &egui::Context, vm: &mut ViewModel, actions: &mut Vec<UiAction>
                             });
                         ui.end_row();
 
-                        ui.label("Tamanho máx. cache (GB):");
+                        ui.label("Cache máx. (GB):");
                         ui.add(
                             egui::TextEdit::singleline(&mut draft.size_gb_text)
                                 .hint_text("sem limite")
-                                .desired_width(120.0),
+                                .desired_width(90.0),
                         );
                         ui.end_row();
 
-                        ui.label("Pasta de cache personalizada:");
+                        ui.label("Pasta de cache:");
                         ui.add(
                             egui::TextEdit::singleline(&mut draft.cache_dir_text)
                                 .hint_text("padrão do rclone")
-                                .desired_width(260.0),
+                                .desired_width(180.0),
                         );
                         ui.end_row();
 
-                        ui.label("Limite de banda (MB/s):");
+                        ui.label("Banda (MB/s):");
                         ui.add(
                             egui::TextEdit::singleline(&mut draft.bwlimit_text)
                                 .hint_text("sem limite")
-                                .desired_width(120.0),
+                                .desired_width(90.0),
                         );
                         ui.end_row();
                     });
                 ui.add_space(4.0);
-                ui.checkbox(&mut draft.settings.read_only, "Montar somente leitura");
-                ui.checkbox(&mut draft.settings.keep_mounted, "Manter sempre montado (auto-remontar se cair)");
-                ui.add_space(6.0);
+                ui.checkbox(&mut draft.settings.read_only, "Somente leitura");
+                ui.checkbox(
+                    &mut draft.settings.keep_mounted,
+                    "Manter sempre montado (auto-remontar)",
+                );
+                ui.add_space(4.0);
                 ui.horizontal(|ui| {
                     if !mount_modal_mounted
                         && button(
