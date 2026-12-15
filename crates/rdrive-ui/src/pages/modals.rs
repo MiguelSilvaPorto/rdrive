@@ -447,6 +447,7 @@ pub fn draw(ctx: &egui::Context, vm: &mut ViewModel, actions: &mut Vec<UiAction>
                         );
                         ui.add_space(2.0);
                         egui::ScrollArea::vertical()
+                            .id_salt("new-cloud-extra-scroll")
                             .max_height(185.0)
                             .auto_shrink([false, true])
                             .show(ui, |ui| {
@@ -864,6 +865,7 @@ pub fn draw(ctx: &egui::Context, vm: &mut ViewModel, actions: &mut Vec<UiAction>
                         if let Some(content) = &preview.content {
                             let mut text = content.clone();
                             egui::ScrollArea::both()
+                                .id_salt("preview-text-scroll")
                                 .auto_shrink([false, false])
                                 .max_height(380.0)
                                 .show(ui, |ui| {
@@ -1112,6 +1114,7 @@ pub fn draw(ctx: &egui::Context, vm: &mut ViewModel, actions: &mut Vec<UiAction>
                     );
                 }
                 egui::ScrollArea::vertical()
+                    .id_salt("storage-breakdown-scroll")
                     .max_height(270.0)
                     .auto_shrink([false, true])
                     .show(ui, |ui| {
@@ -1510,6 +1513,7 @@ fn draw_provider_popup(
                 let muted = theme::muted_color(dark);
 
                 egui::ScrollArea::vertical()
+                    .id_salt("provider-popup-scroll")
                     .max_height(250.0)
                     .auto_shrink([false, false])
                     .show(ui, |ui| {

@@ -12,6 +12,7 @@ pub fn draw(ui: &mut egui::Ui, vm: &mut ViewModel, actions: &mut Vec<UiAction>) 
     ui.add_space(8.0);
 
     egui::ScrollArea::vertical()
+        .id_salt("settings-scroll")
         .auto_shrink([false, false])
         .show(ui, |ui| {
             card(ui, |ui| {

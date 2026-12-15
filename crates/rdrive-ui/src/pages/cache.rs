@@ -89,6 +89,7 @@ pub fn draw(ui: &mut egui::Ui, vm: &mut ViewModel, actions: &mut Vec<UiAction>) 
             );
         } else {
             egui::ScrollArea::both()
+                .id_salt("cache-entries-scroll")
                 .max_height(240.0)
                 .auto_shrink([false, true])
                 .show(ui, |ui| {
@@ -220,6 +221,7 @@ pub fn draw(ui: &mut egui::Ui, vm: &mut ViewModel, actions: &mut Vec<UiAction>) 
             );
         } else {
             egui::ScrollArea::horizontal()
+                .id_salt("vfs-remotes-scroll")
                 .auto_shrink([false, true])
                 .show(ui, |ui| {
                     egui::Grid::new("vfs-remotes-grid")

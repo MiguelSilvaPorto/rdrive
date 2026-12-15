@@ -162,6 +162,7 @@ pub fn draw(ui: &mut egui::Ui, vm: &mut ViewModel, actions: &mut Vec<UiAction>) 
     }
 
     egui::ScrollArea::vertical()
+        .id_salt("clouds-remotes-scroll")
         .auto_shrink([false, false])
         .show(ui, |ui| {
             for (kind, list) in grouped {

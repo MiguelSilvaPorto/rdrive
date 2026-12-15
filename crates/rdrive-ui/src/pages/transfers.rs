@@ -187,6 +187,7 @@ pub fn draw(ui: &mut egui::Ui, vm: &mut ViewModel, actions: &mut Vec<UiAction>) 
     }
 
     egui::ScrollArea::vertical()
+        .id_salt("transfers-list-scroll")
         .auto_shrink([false, false])
         .show(ui, |ui| {
             for job in jobs {

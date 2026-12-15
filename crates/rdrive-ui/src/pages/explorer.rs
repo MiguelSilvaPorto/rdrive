@@ -565,6 +565,7 @@ pub fn draw(ui: &mut egui::Ui, vm: &mut ViewModel, actions: &mut Vec<UiAction>) 
     let mut clicked_preview: Option<(String, String)> = None;
 
     egui::ScrollArea::vertical()
+        .id_salt("explorer-entries-scroll")
         .auto_shrink([false, false])
         .show(ui, |ui| {
             if grid {
