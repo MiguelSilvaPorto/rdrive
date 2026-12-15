@@ -31,39 +31,54 @@ pub fn draw(ui: &mut egui::Ui, vm: &mut ViewModel, actions: &mut Vec<UiAction>) 
     ui.add_space(8.0);
 
     let snap = vm.cache.clone();
-    ui.horizontal_wrapped(|ui| {
-        stat_card(ui, "Entradas", &snap.total_entries.to_string(), ph::STACK);
-        stat_card(
-            ui,
-            "Tamanho metadados",
-            &format_bytes(snap.total_size_bytes as u64),
+    // Responsive grid: at most 4 stat cards per row so nothing overflows even
+    // on narrow windows; 8 cards become 2 neat rows of 4.
+    let card_inner_w = 112.0;
+    let card_total_w = card_inner_w + 28.0;
+    let gap = 8.0;
+    let avail = ui.available_width();
+    let cols = (((avail + gap) / (card_total_w + gap)).floor() as usize).clamp(1, 4);
+    let stats: [(&str, String, &str); 8] = [
+        ("Entradas", snap.total_entries.to_string(), ph::STACK),
+        (
+            "Metadados",
+            format_bytes(snap.total_size_bytes as u64),
             ph::DATABASE,
-        );
-        stat_card(ui, "Hits", &snap.hits.to_string(), ph::CHECK_CIRCLE);
-        stat_card(ui, "Misses", &snap.misses.to_string(), ph::CIRCLE);
-        stat_card(ui, "Stale", &snap.stales.to_string(), ph::CLOCK_COUNTER_CLOCKWISE);
-        stat_card(ui, "Bypass", &snap.bypasses.to_string(), ph::LIGHTNING);
-        stat_card(ui, "Invalidações", &snap.invalidations.to_string(), ph::X_CIRCLE);
-        stat_card(ui, "Evicções LRU", &snap.evictions.to_string(), ph::TRASH);
-    });
+        ),
+        ("Hits", snap.hits.to_string(), ph::CHECK_CIRCLE),
+        ("Misses", snap.misses.to_string(), ph::CIRCLE),
+        ("Stale", snap.stales.to_string(), ph::CLOCK_COUNTER_CLOCKWISE),
+        ("Bypass", snap.bypasses.to_string(), ph::LIGHTNING),
+        ("Invalidações", snap.invalidations.to_string(), ph::X_CIRCLE),
+        ("Evicções", snap.evictions.to_string(), ph::TRASH),
+    ];
+    egui::Grid::new("cache-stats-grid")
+        .num_columns(cols)
+        .spacing([gap, gap])
+        .show(ui, |ui| {
+            for (i, (label, value, icon)) in stats.iter().enumerate() {
+                stat_card(ui, card_inner_w, label, value, icon);
+                if (i + 1) % cols == 0 {
+                    ui.end_row();
+                }
+            }
+        });
 
     ui.add_space(10.0);
     card(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.horizontal_wrapped(|ui| {
             ui.label(RichText::new("Cache de metadados").strong().size(15.0));
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if button_enabled(
-                    ui,
-                    format!("{}  Limpar cache de metadados", ph::TRASH),
-                    BtnKind::Danger,
-                    !snap.entries.is_empty(),
-                )
-                .clicked()
-                {
-                    actions.push(UiAction::ClearMetadataCache);
-                }
-            });
+            if button_enabled(
+                ui,
+                format!("{}  Limpar cache de metadados", ph::TRASH),
+                BtnKind::Danger,
+                !snap.entries.is_empty(),
+            )
+            .clicked()
+            {
+                actions.push(UiAction::ClearMetadataCache);
+            }
         });
         ui.add_space(4.0);
         if snap.entries.is_empty() {
@@ -73,7 +88,7 @@ pub fn draw(ui: &mut egui::Ui, vm: &mut ViewModel, actions: &mut Vec<UiAction>) 
                     .color(theme::muted_color(dark)),
             );
         } else {
-            egui::ScrollArea::vertical()
+            egui::ScrollArea::both()
                 .max_height(240.0)
                 .auto_shrink([false, true])
                 .show(ui, |ui| {
@@ -125,28 +140,26 @@ pub fn draw(ui: &mut egui::Ui, vm: &mut ViewModel, actions: &mut Vec<UiAction>) 
                     .strong()
                     .size(15.0),
             );
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if button(
-                    ui,
-                    format!("{}  Limpar todo o cache VFS", ph::TRASH),
-                    BtnKind::Danger,
-                )
-                .clicked()
-                {
-                    actions.push(UiAction::ClearVfsCache { remote: None });
-                }
-                if button_enabled(
-                    ui,
-                    format!("{}  Analisar disco", ph::ARROW_CLOCKWISE),
-                    BtnKind::Secondary,
-                    !vm.vfs_scanning,
-                )
-                .clicked()
-                {
-                    vm.vfs_scanning = true;
-                    actions.push(UiAction::ScanVfsCache);
-                }
-            });
+            if button_enabled(
+                ui,
+                format!("{}  Analisar disco", ph::ARROW_CLOCKWISE),
+                BtnKind::Secondary,
+                !vm.vfs_scanning,
+            )
+            .clicked()
+            {
+                vm.vfs_scanning = true;
+                actions.push(UiAction::ScanVfsCache);
+            }
+            if button(
+                ui,
+                format!("{}  Limpar todo o cache VFS", ph::TRASH),
+                BtnKind::Danger,
+            )
+            .clicked()
+            {
+                actions.push(UiAction::ClearVfsCache { remote: None });
+            }
         });
         ui.add_space(4.0);
         info_row(ui, dark, ph::FOLDER, "Pasta", &vfs.path);
@@ -206,34 +219,38 @@ pub fn draw(ui: &mut egui::Ui, vm: &mut ViewModel, actions: &mut Vec<UiAction>) 
                     .color(theme::muted_color(dark)),
             );
         } else {
-            egui::Grid::new("vfs-remotes-grid")
-                .num_columns(4)
-                .striped(true)
-                .spacing([14.0, 6.0])
+            egui::ScrollArea::horizontal()
+                .auto_shrink([false, true])
                 .show(ui, |ui| {
-                    ui.label(RichText::new("Remote").strong().small());
-                    ui.label(RichText::new("Tamanho").strong().small());
-                    ui.label(RichText::new("Ficheiros").strong().small());
-                    ui.label(RichText::new("Ações").strong().small());
-                    ui.end_row();
-                    for usage in &vfs.remotes {
-                        ui.label(RichText::new(&usage.remote).strong().small());
-                        ui.label(RichText::new(format_bytes(usage.bytes)).small());
-                        ui.label(RichText::new(usage.files.to_string()).small());
-                        if icon_button(
-                            ui,
-                            ph::TRASH,
-                            "Limpar cache VFS deste remote",
-                            BtnKind::Danger,
-                        )
-                        .clicked()
-                        {
-                            actions.push(UiAction::ClearVfsCache {
-                                remote: Some(usage.remote.clone()),
-                            });
-                        }
-                        ui.end_row();
-                    }
+                    egui::Grid::new("vfs-remotes-grid")
+                        .num_columns(4)
+                        .striped(true)
+                        .spacing([14.0, 6.0])
+                        .show(ui, |ui| {
+                            ui.label(RichText::new("Remote").strong().small());
+                            ui.label(RichText::new("Tamanho").strong().small());
+                            ui.label(RichText::new("Ficheiros").strong().small());
+                            ui.label(RichText::new("Ações").strong().small());
+                            ui.end_row();
+                            for usage in &vfs.remotes {
+                                ui.label(RichText::new(&usage.remote).strong().small());
+                                ui.label(RichText::new(format_bytes(usage.bytes)).small());
+                                ui.label(RichText::new(usage.files.to_string()).small());
+                                if icon_button(
+                                    ui,
+                                    ph::TRASH,
+                                    "Limpar cache VFS deste remote",
+                                    BtnKind::Danger,
+                                )
+                                .clicked()
+                                {
+                                    actions.push(UiAction::ClearVfsCache {
+                                        remote: Some(usage.remote.clone()),
+                                    });
+                                }
+                                ui.end_row();
+                            }
+                        });
                 });
         }
         ui.add_space(6.0);
@@ -245,18 +262,22 @@ pub fn draw(ui: &mut egui::Ui, vm: &mut ViewModel, actions: &mut Vec<UiAction>) 
     });
 }
 
-fn stat_card(ui: &mut egui::Ui, label: &str, value: &str, icon: &str) {
+fn stat_card(ui: &mut egui::Ui, width: f32, label: &str, value: &str, icon: &str) {
     let dark = ui.visuals().dark_mode;
     card(ui, |ui| {
-        ui.set_min_width(105.0);
+        ui.set_width(width);
         ui.vertical(|ui| {
             ui.horizontal(|ui| {
                 ui.label(
                     RichText::new(icon)
-                        .size(14.0)
+                        .size(13.0)
                         .color(theme::accent()),
                 );
-                ui.label(RichText::new(label).small().color(theme::muted_color(dark)));
+                ui.label(
+                    RichText::new(label)
+                        .size(11.0)
+                        .color(theme::muted_color(dark)),
+                );
             });
             ui.label(RichText::new(value).strong().size(17.0));
         });
