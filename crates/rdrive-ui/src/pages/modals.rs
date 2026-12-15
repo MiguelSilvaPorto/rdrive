@@ -110,6 +110,7 @@ pub fn draw(ctx: &egui::Context, vm: &mut ViewModel, actions: &mut Vec<UiAction>
         .as_ref()
         .map(|d| vm.remotes.iter().any(|r| r.name == d.remote && r.is_mounted))
         .unwrap_or(false);
+    let is_windows = vm.system.os.eq_ignore_ascii_case("windows");
     let mut close_mount = false;
     if let Some(draft) = vm.mount_modal.as_mut() {
         let mut open = true;
@@ -136,6 +137,16 @@ pub fn draw(ctx: &egui::Context, vm: &mut ViewModel, actions: &mut Vec<UiAction>
                                 .desired_width(180.0),
                         );
                         ui.end_row();
+
+                        if is_windows {
+                            ui.label("Nome do volume:");
+                            ui.add(
+                                egui::TextEdit::singleline(&mut draft.volname_text)
+                                    .hint_text("padrão: nome do remote")
+                                    .desired_width(180.0),
+                            );
+                            ui.end_row();
+                        }
 
                         ui.label("Cache VFS:");
                         egui::ComboBox::from_id_salt("mount-vfs-mode")
@@ -182,6 +193,17 @@ pub fn draw(ctx: &egui::Context, vm: &mut ViewModel, actions: &mut Vec<UiAction>
                     &mut draft.settings.keep_mounted,
                     "Manter sempre montado (auto-remontar)",
                 );
+                if is_windows {
+                    ui.checkbox(
+                        &mut draft.settings.network_mode,
+                        "Montar como unidade de rede (recomendado)",
+                    );
+                    ui.label(
+                        RichText::new("Usa letra de unidade (ex.: Z:) e evita aparecer como disco local com 5 GB fictícios. Não se aplica a pastas personalizadas.")
+                            .small()
+                            .color(theme::muted_color(dark)),
+                    );
+                }
                 ui.add_space(4.0);
                 ui.horizontal(|ui| {
                     if !mount_modal_mounted

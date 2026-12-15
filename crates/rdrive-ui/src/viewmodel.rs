@@ -79,6 +79,7 @@ pub struct MountDraft {
     pub bwlimit_text: String,
     pub cache_dir_text: String,
     pub mount_point_text: String,
+    pub volname_text: String,
 }
 
 impl MountDraft {
@@ -93,6 +94,7 @@ impl MountDraft {
             .unwrap_or_default();
         let cache_dir_text = settings.cache_dir.clone().unwrap_or_default();
         let mount_point_text = settings.custom_mount_point.clone().unwrap_or_default();
+        let volname_text = settings.volname.clone().unwrap_or_default();
         Self {
             remote,
             settings,
@@ -100,6 +102,7 @@ impl MountDraft {
             bwlimit_text,
             cache_dir_text,
             mount_point_text,
+            volname_text,
         }
     }
 
@@ -109,6 +112,8 @@ impl MountDraft {
         self.settings.cache_dir = Some(self.cache_dir_text.trim().to_string())
             .filter(|s| !s.is_empty());
         self.settings.custom_mount_point = Some(self.mount_point_text.trim().to_string())
+            .filter(|s| !s.is_empty());
+        self.settings.volname = Some(self.volname_text.trim().to_string())
             .filter(|s| !s.is_empty());
     }
 }

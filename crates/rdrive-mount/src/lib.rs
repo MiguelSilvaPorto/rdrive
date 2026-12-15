@@ -368,7 +368,29 @@ pub fn build_mount_args(
             args.push(format!("{mbps}M"));
         }
     }
+    if cfg!(windows) {
+        if settings.network_mode && is_windows_drive_letter(mount_dir) {
+            args.push("--network-mode".into());
+        }
+        if let Some(vol) = settings
+            .volname
+            .as_ref()
+            .map(|s| s.trim())
+            .filter(|s| !s.is_empty())
+        {
+            args.push("--volname".into());
+            args.push(vol.to_string());
+        }
+    }
     args
+}
+
+fn is_windows_drive_letter(path: &Path) -> bool {
+    let s = path.to_string_lossy();
+    let trimmed = s.trim_end_matches(['\\', '/']);
+    trimmed.len() == 2
+        && trimmed.ends_with(':')
+        && trimmed.chars().next().is_some_and(|c| c.is_ascii_alphabetic())
 }
 
 #[cfg(test)]
@@ -392,5 +414,24 @@ mod tests {
         assert!(args.contains(&"10G".to_string()));
         assert!(args.contains(&"--read-only".to_string()));
         assert!(args.contains(&"5M".to_string()));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_network_mode_and_volume_name() {
+        let settings = MountSettings {
+            network_mode: true,
+            volname: Some("Rdrive Cloud".into()),
+            ..Default::default()
+        };
+        let vfs = VfsCacheConfig::default();
+        let args = build_mount_args("gdrive", Path::new("Z:"), &settings, &vfs);
+        assert!(args.contains(&"--network-mode".to_string()));
+        assert!(args.contains(&"--volname".to_string()));
+        assert!(args.contains(&"Rdrive Cloud".to_string()));
+
+        // Network mode is only valid on drive letters, not directory mounts.
+        let dir_args = build_mount_args("gdrive", Path::new(r"C:\mnt"), &settings, &vfs);
+        assert!(!dir_args.contains(&"--network-mode".to_string()));
     }
 }

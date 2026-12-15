@@ -106,6 +106,11 @@ pub struct MountSettings {
     pub cache_dir: Option<String>,
     pub bwlimit_mbps: Option<f64>,
     pub keep_mounted: bool,
+    /// Windows: mount as a network drive (`--network-mode`) instead of a
+    /// fixed local disk (which reports a fake 5 GB capacity).
+    pub network_mode: bool,
+    /// Custom volume label (Windows/macOS `--volname`).
+    pub volname: Option<String>,
 }
 
 impl Default for MountSettings {
@@ -118,6 +123,8 @@ impl Default for MountSettings {
             cache_dir: None,
             bwlimit_mbps: None,
             keep_mounted: false,
+            network_mode: true,
+            volname: None,
         }
     }
 }
