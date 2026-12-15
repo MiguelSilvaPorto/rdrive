@@ -1,9 +1,11 @@
 use crate::theme;
 use crate::viewmodel::ViewModel;
-use crate::widgets::{button, button_enabled, card, provider_icon, provider_label, BtnKind};
+use crate::widgets::{
+    button, button_enabled, card, human_iso, provider_icon, provider_label, BtnKind,
+};
 use eframe::egui::{self, Color32, RichText};
 use egui_phosphor::regular as ph;
-use rdrive_core::{TransferStatus, UiAction};
+use rdrive_core::{format_bytes, TransferStatus, UiAction};
 
 pub fn draw(ui: &mut egui::Ui, vm: &mut ViewModel, actions: &mut Vec<UiAction>) {
     let dark = ui.visuals().dark_mode;
@@ -24,6 +26,43 @@ pub fn draw(ui: &mut egui::Ui, vm: &mut ViewModel, actions: &mut Vec<UiAction>) 
     });
     ui.add_space(6.0);
 
+    // Live rclone VFS cache activity from mounted drives (files opened
+    // directly in Explorer are downloaded into rclone's VFS cache, not via
+    // this app's transfer queue).
+    let vfs = vm.cache.vfs.clone();
+    card(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.horizontal_wrapped(|ui| {
+            ui.label(
+                RichText::new(format!("{}  Cache VFS da montagem", ph::DATABASE))
+                    .strong()
+                    .size(14.0)
+                    .color(theme::accent()),
+            );
+            ui.label(
+                RichText::new(format!(
+                    "{} em {} ficheiro(s)",
+                    format_bytes(vfs.total_bytes),
+                    vfs.file_count
+                ))
+                .strong(),
+            );
+            if !vfs.scanned_at.is_empty() {
+                ui.label(
+                    RichText::new(format!("· analisado {}", human_iso(&vfs.scanned_at)))
+                        .small()
+                        .color(theme::muted_color(dark)),
+                );
+            }
+        });
+        ui.label(
+            RichText::new("Ficheiros abertos diretamente na pasta montada são descarregados pelo rclone para o cache VFS e contam aqui automaticamente enquanto a nuvem estiver montada. A fila abaixo é apenas para transferências agendadas (pausar/retomar).")
+                .small()
+                .color(theme::muted_color(dark)),
+        );
+    });
+
+    ui.add_space(8.0);
     let remotes = vm.remotes.clone();
     card(ui, |ui| {
         ui.set_width(ui.available_width());

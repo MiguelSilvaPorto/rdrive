@@ -103,7 +103,7 @@ fn draw_topbar(ctx: &egui::Context, vm: &mut ViewModel, actions: &mut Vec<UiActi
         });
 }
 
-fn draw_sidebar(ctx: &egui::Context, vm: &mut ViewModel, _actions: &mut [UiAction]) {
+fn draw_sidebar(ctx: &egui::Context, vm: &mut ViewModel, actions: &mut Vec<UiAction>) {
     use viewmodel::Page;
 
     let dark = ctx.style().visuals.dark_mode;
@@ -147,6 +147,9 @@ fn draw_sidebar(ctx: &egui::Context, vm: &mut ViewModel, _actions: &mut [UiActio
                 }
                 if nav_button(ui, icon, &label_owned, selected).clicked() {
                     vm.page = page;
+                    if page == Page::Cache {
+                        actions.push(UiAction::ScanVfsCache);
+                    }
                 }
                 ui.add_space(2.0);
             }

@@ -483,6 +483,7 @@ fn draw_remote_card(
                 });
                 let analyze = vm.begin_storage_view(&remote.name);
                 actions.push(analyze);
+                actions.push(UiAction::ScanVfsCache);
             }
             if button(
                 ui,

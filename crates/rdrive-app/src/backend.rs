@@ -140,13 +140,51 @@ pub fn spawn_backend(
 ) {
     let backend = Arc::new(Backend {
         config,
-        cache,
-        mounts,
+        cache: Arc::clone(&cache),
+        mounts: Arc::clone(&mounts),
         explorer,
         transfers,
-        tx,
+        tx: tx.clone(),
         auth_lock: tokio::sync::Mutex::new(()),
     });
+
+    // While any remote is mounted, rescan rclone's VFS cache directory every
+    // few seconds so files read through the mounted drive show up live in the
+    // cache counters (they are not explicit transfer-queue jobs).
+    {
+        let vfs_cache = Arc::clone(&cache);
+        let vfs_mounts = Arc::clone(&mounts);
+        let vfs_tx = tx.clone();
+        runtime.spawn(async move {
+            let mut interval = tokio::time::interval(Duration::from_secs(4));
+            interval.tick().await;
+            let mut last_sig: Option<(u64, u64, Vec<(String, u64, u64)>)> = None;
+            loop {
+                interval.tick().await;
+                if vfs_mounts.active_remotes().is_empty() {
+                    last_sig = None;
+                    continue;
+                }
+                let cache_for_scan = Arc::clone(&vfs_cache);
+                let Ok(info) = tokio::task::spawn_blocking(move || cache_for_scan.scan_vfs()).await
+                else {
+                    continue;
+                };
+                let sig = (
+                    info.total_bytes,
+                    info.file_count,
+                    info.remotes
+                        .iter()
+                        .map(|r| (r.remote.clone(), r.bytes, r.files))
+                        .collect::<Vec<_>>(),
+                );
+                if last_sig.as_ref() != Some(&sig) {
+                    last_sig = Some(sig);
+                    let _ = vfs_tx.send(BackendEvent::CacheSnapshot(vfs_cache.snapshot()));
+                }
+            }
+        });
+    }
 
     // Initial refresh + periodic self-healing of `keep_mounted` remotes.
     let start_backend = Arc::clone(&backend);
