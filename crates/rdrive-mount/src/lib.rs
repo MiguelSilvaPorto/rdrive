@@ -259,9 +259,12 @@ impl MountManager {
             return Err(format!("Drive '{remote}' não consta como montado."));
         };
         let remote_owned = remote.to_string();
-        tokio::task::spawn_blocking(move || imp::unmount(&entry.mount_point, entry.pid))
-            .await
-            .map_err(|e| format!("Falha ao desmontar: {e}"))?;
+        let network_mode = entry.settings.network_mode;
+        tokio::task::spawn_blocking(move || {
+            imp::unmount(&entry.mount_point, entry.pid, network_mode)
+        })
+        .await
+        .map_err(|e| format!("Falha ao desmontar: {e}"))?;
         Ok(format!("Drive '{remote_owned}' desmontado com sucesso."))
     }
 
@@ -278,7 +281,11 @@ impl MountManager {
         }
         let _ = tokio::task::spawn_blocking(move || {
             for entry in entries {
-                imp::unmount(&entry.mount_point, entry.pid);
+                imp::unmount(
+                    &entry.mount_point,
+                    entry.pid,
+                    entry.settings.network_mode,
+                );
             }
         })
         .await;
@@ -369,17 +376,29 @@ pub fn build_mount_args(
         }
     }
     if cfg!(windows) {
-        if settings.network_mode && is_windows_drive_letter(mount_dir) {
+        let drive_letter = is_windows_drive_letter(mount_dir);
+        let network = settings.network_mode && drive_letter;
+        if network {
             args.push("--network-mode".into());
         }
-        if let Some(vol) = settings
+        let vol = settings
             .volname
             .as_ref()
             .map(|s| s.trim())
             .filter(|s| !s.is_empty())
-        {
+            .map(|s| s.to_string())
+            .or_else(|| {
+                // Friendlier default UNC share for network mounts, e.g.
+                // \\Rdrive\gdrive instead of \\server\gdrive.
+                if network {
+                    Some(format!(r"\\Rdrive\{remote}"))
+                } else {
+                    None
+                }
+            });
+        if let Some(vol) = vol {
             args.push("--volname".into());
-            args.push(vol.to_string());
+            args.push(vol);
         }
     }
     args
@@ -429,6 +448,14 @@ mod tests {
         assert!(args.contains(&"--network-mode".to_string()));
         assert!(args.contains(&"--volname".to_string()));
         assert!(args.contains(&"Rdrive Cloud".to_string()));
+
+        let default_vol = MountSettings {
+            network_mode: true,
+            volname: None,
+            ..Default::default()
+        };
+        let default_args = build_mount_args("gdrive", Path::new("Z:"), &default_vol, &vfs);
+        assert!(default_args.contains(&r"\\Rdrive\gdrive".to_string()));
 
         // Network mode is only valid on drive letters, not directory mounts.
         let dir_args = build_mount_args("gdrive", Path::new(r"C:\mnt"), &settings, &vfs);

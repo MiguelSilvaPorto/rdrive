@@ -1,4 +1,8 @@
+use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 pub fn mount_backend_available() -> bool {
     winfsp_installed()
@@ -50,8 +54,33 @@ fn is_drive_letter(path: &Path) -> bool {
     s.len() == 2 && s.ends_with(':') && s.chars().next().is_some_and(|c| c.is_ascii_alphabetic())
 }
 
+fn drive_letter_of(path: &Path) -> Option<String> {
+    if !is_drive_letter(path) {
+        return None;
+    }
+    let s = path.to_string_lossy();
+    Some(format!("{}:", s.chars().next()?.to_ascii_uppercase()))
+}
+
+fn delete_network_mapping(letter: &str) {
+    let _ = Command::new("net")
+        .args(["use", letter, "/delete", "/y"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .creation_flags(CREATE_NO_WINDOW)
+        .status();
+}
+
 pub fn prepare_mount_point(mount_dir: &Path) -> Result<(), String> {
-    if is_drive_letter(mount_dir) {
+    if let Some(letter) = drive_letter_of(mount_dir) {
+        // Clean any stale/disconnected network mapping on this letter from an
+        // earlier crashed network-mode mount, so Explorer does not keep
+        // showing a ghost "network location" with a red X.
+        let probe = format!("{letter}\\");
+        if !Path::new(&probe).exists() {
+            delete_network_mapping(&letter);
+        }
         return Ok(());
     }
     if !mount_dir.exists() {
@@ -61,15 +90,27 @@ pub fn prepare_mount_point(mount_dir: &Path) -> Result<(), String> {
     Ok(())
 }
 
-pub fn unmount(_mount_point: &Path, pid: u32) {
+pub fn unmount(mount_point: &Path, pid: u32, network_mode: bool) {
     if crate::process_alive(pid) {
         crate::kill_pid(pid);
     }
     // Give WinFsp a moment to release the drive letter.
     std::thread::sleep(std::time::Duration::from_millis(250));
     if crate::process_alive(pid) {
-        let _ = std::process::Command::new("taskkill")
+        let _ = Command::new("taskkill")
             .args(["/PID", &pid.to_string(), "/F", "/T"])
-            .output();
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .creation_flags(CREATE_NO_WINDOW)
+            .status();
+    }
+    if network_mode {
+        if let Some(letter) = drive_letter_of(mount_point) {
+            // Remove the remembered network mapping so Explorer drops the
+            // disconnected "network location" entry and the letter is clean
+            // for a future local-disk or network mount.
+            delete_network_mapping(&letter);
+        }
     }
 }

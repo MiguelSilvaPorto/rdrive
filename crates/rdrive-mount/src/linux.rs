@@ -36,7 +36,7 @@ pub fn prepare_mount_point(mount_dir: &Path) -> Result<(), String> {
     Ok(())
 }
 
-pub fn unmount(mount_point: &Path, pid: u32) {
+pub fn unmount(mount_point: &Path, pid: u32, _network_mode: bool) {
     let mount_str = mount_point.to_string_lossy().to_string();
     let _ = Command::new("fusermount3")
         .arg("-u")
