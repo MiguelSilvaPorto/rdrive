@@ -1,6 +1,9 @@
 use crate::theme;
 use crate::viewmodel::ViewModel;
-use crate::widgets::{button, button_enabled, provider_icon, BtnKind};
+use crate::widgets::{
+    button, button_enabled, provider_fallback_icon, provider_icon, provider_icon_texture,
+    BtnKind,
+};
 use eframe::egui::{self, RichText};
 use egui_phosphor::regular as ph;
 use rdrive_core::{format_bytes, ToastKind, UiAction};
@@ -222,6 +225,8 @@ pub fn draw(ctx: &egui::Context, vm: &mut ViewModel, actions: &mut Vec<UiAction>
                     "Dê um nome ao remote, escolha o provedor e preencha os campos obrigatórios."
                 });
                 ui.add_space(4.0);
+                let mut provider_anchor: Option<egui::Rect> = None;
+                let mut just_opened = false;
                 egui::Grid::new("new-cloud-grid")
                     .num_columns(2)
                     .spacing([8.0, 5.0])
@@ -235,110 +240,36 @@ pub fn draw(ctx: &egui::Context, vm: &mut ViewModel, actions: &mut Vec<UiAction>
                         );
                         ui.end_row();
 
-                        ui.label("Procurar provedor:");
-                        ui.add_enabled(
-                            !busy,
-                            egui::TextEdit::singleline(&mut draft.provider_filter)
-                                .hint_text("filtrar a lista (opcional)")
-                                .desired_width(220.0),
-                        );
-                        ui.end_row();
-
                         ui.label("Provedor:");
-                        ui.add_enabled_ui(!busy, |ui| {
-                            let selected_label = providers
-                                .iter()
-                                .find(|p| p.id == draft.provider)
-                                .map(|p| p.label.clone())
-                                .unwrap_or_else(|| draft.provider.clone());
-                            egui::ComboBox::from_id_salt("new-cloud-provider")
-                                .width(220.0)
-                                .height(300.0)
-                                .selected_text(selected_label)
-                                .show_ui(ui, |ui| {
-                                    let filter = draft.provider_filter.trim().to_lowercase();
-                                    let matches = |p: &rdrive_core::CloudProvider| {
-                                        filter.is_empty()
-                                            || p.label.to_lowercase().contains(&filter)
-                                            || p.id.to_lowercase().contains(&filter)
-                                    };
-                                    let oauth_list: Vec<&rdrive_core::CloudProvider> = providers
-                                        .iter()
-                                        .filter(|p| p.oauth && matches(p))
-                                        .collect();
-                                    let other_list: Vec<&rdrive_core::CloudProvider> = providers
-                                        .iter()
-                                        .filter(|p| !p.oauth && matches(p))
-                                        .collect();
-                                    let m = theme::muted_color(ui.visuals().dark_mode);
-                                    let has_oauth = !oauth_list.is_empty();
-                                    let has_other = !other_list.is_empty();
-                                    if !has_oauth && !has_other {
-                                        ui.label("Nenhum provedor corresponde ao filtro.");
-                                    }
-                                    if has_oauth {
-                                        ui.label(
-                                            RichText::new("Login no navegador (OAuth)")
-                                                .small()
-                                                .strong()
-                                                .color(m),
-                                        );
-                                        for p in oauth_list {
-                                            let mut pick_icon = false;
-                                            ui.horizontal(|ui| {
-                                                ui.spacing_mut().item_spacing.x = 6.0;
-                                                if provider_icon(ui, &p.id, 18.0)
-                                                    .interact(egui::Sense::click())
-                                                    .clicked()
-                                                {
-                                                    pick_icon = true;
-                                                }
-                                                ui.selectable_value(
-                                                    &mut draft.provider,
-                                                    p.id.clone(),
-                                                    &p.label,
-                                                );
-                                            });
-                                            if pick_icon {
-                                                draft.provider = p.id.clone();
-                                            }
-                                        }
-                                    }
-                                    if has_oauth && has_other {
-                                        ui.separator();
-                                    }
-                                    if has_other {
-                                        ui.label(
-                                            RichText::new("Outros provedores rclone")
-                                                .small()
-                                                .strong()
-                                                .color(m),
-                                        );
-                                        for p in other_list {
-                                            let mut pick_icon = false;
-                                            ui.horizontal(|ui| {
-                                                ui.spacing_mut().item_spacing.x = 6.0;
-                                                if provider_icon(ui, &p.id, 18.0)
-                                                    .interact(egui::Sense::click())
-                                                    .clicked()
-                                                {
-                                                    pick_icon = true;
-                                                }
-                                                ui.selectable_value(
-                                                    &mut draft.provider,
-                                                    p.id.clone(),
-                                                    &p.label,
-                                                );
-                                            });
-                                            if pick_icon {
-                                                draft.provider = p.id.clone();
-                                            }
-                                        }
-                                    }
-                                });
-                        });
+                        let selected_label = selected
+                            .as_ref()
+                            .map(|p| p.label.clone())
+                            .unwrap_or_else(|| draft.provider.clone());
+                        let btn_resp = provider_dropdown_button(
+                            ui,
+                            &draft.provider,
+                            &selected_label,
+                            draft.provider_open,
+                            !busy,
+                        );
+                        provider_anchor = Some(btn_resp.rect);
+                        if btn_resp.clicked() && !busy {
+                            draft.provider_open = !draft.provider_open;
+                            if draft.provider_open {
+                                draft.provider_filter.clear();
+                                just_opened = true;
+                            }
+                        }
                         ui.end_row();
                     });
+
+                if draft.provider_open && !busy {
+                    if let Some(anchor) = provider_anchor {
+                        draw_provider_popup(ui.ctx(), draft, &providers, anchor, just_opened);
+                    }
+                } else if busy {
+                    draft.provider_open = false;
+                }
 
                 if !required_options.is_empty() {
                     ui.add_space(6.0);
@@ -952,5 +883,259 @@ pub fn draw(ctx: &egui::Context, vm: &mut ViewModel, actions: &mut Vec<UiAction>
     }
     if close_about {
         vm.about_modal = None;
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Custom provider dropdown (with embedded search and bounded width)
+// ---------------------------------------------------------------------------
+
+const PROVIDER_FIELD_WIDTH: f32 = 220.0;
+
+fn truncate_to_width(ui: &egui::Ui, text: &str, size: f32, max_w: f32) -> String {
+    let font = egui::FontId::proportional(size);
+    let measure = |s: &str| {
+        ui.painter()
+            .layout_no_wrap(s.to_string(), font.clone(), egui::Color32::WHITE)
+            .size()
+            .x
+    };
+    if measure(text) <= max_w {
+        return text.to_string();
+    }
+    let mut chars: Vec<char> = text.chars().collect();
+    while !chars.is_empty() {
+        chars.pop();
+        let candidate = format!("{}…", chars.iter().collect::<String>());
+        if measure(&candidate) <= max_w {
+            return candidate;
+        }
+    }
+    "…".to_string()
+}
+
+fn provider_dropdown_button(
+    ui: &mut egui::Ui,
+    provider_id: &str,
+    label: &str,
+    is_open: bool,
+    enabled: bool,
+) -> egui::Response {
+    let desired = egui::vec2(PROVIDER_FIELD_WIDTH, 30.0);
+    let sense = if enabled {
+        egui::Sense::click()
+    } else {
+        egui::Sense::hover()
+    };
+    let (rect, response) = ui.allocate_exact_size(desired, sense);
+
+    if ui.is_rect_visible(rect) {
+        let (bg, stroke, text_color) = if !enabled {
+            (
+                ui.visuals().extreme_bg_color,
+                ui.visuals().widgets.inactive.bg_stroke,
+                theme::muted_color(ui.visuals().dark_mode),
+            )
+        } else if is_open {
+            let v = &ui.visuals().widgets.open;
+            (v.weak_bg_fill, v.bg_stroke, v.text_color())
+        } else {
+            let v = ui.style().interact(&response);
+            (v.weak_bg_fill, v.bg_stroke, v.text_color())
+        };
+
+        let painter = ui.painter();
+        painter.rect(
+            rect,
+            egui::CornerRadius::same(8),
+            bg,
+            stroke,
+            egui::StrokeKind::Inside,
+        );
+
+        let icon_rect = egui::Rect::from_min_size(
+            egui::pos2(rect.left() + 9.0, rect.center().y - 9.0),
+            egui::vec2(18.0, 18.0),
+        );
+        if let Some(tex) = provider_icon_texture(ui.ctx(), provider_id) {
+            painter.image(
+                tex.id(),
+                icon_rect,
+                egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+                egui::Color32::WHITE,
+            );
+        } else {
+            painter.text(
+                icon_rect.center(),
+                egui::Align2::CENTER_CENTER,
+                provider_fallback_icon(provider_id),
+                egui::FontId::proportional(15.0),
+                theme::accent(),
+            );
+        }
+
+        let caret = if is_open {
+            ph::CARET_UP
+        } else {
+            ph::CARET_DOWN
+        };
+        painter.text(
+            egui::pos2(rect.right() - 9.0, rect.center().y),
+            egui::Align2::RIGHT_CENTER,
+            caret,
+            egui::FontId::proportional(12.0),
+            text_color,
+        );
+
+        let text_x = rect.left() + 9.0 + 18.0 + 7.0;
+        let max_w = rect.right() - 9.0 - 14.0 - 6.0 - text_x;
+        let shown = truncate_to_width(ui, label, 13.0, max_w);
+        painter.text(
+            egui::pos2(text_x, rect.center().y),
+            egui::Align2::LEFT_CENTER,
+            shown,
+            egui::FontId::proportional(13.0),
+            text_color,
+        );
+    }
+
+    if enabled {
+        response.on_hover_cursor(egui::CursorIcon::PointingHand)
+    } else {
+        response
+    }
+}
+
+fn provider_option_row(
+    ui: &mut egui::Ui,
+    provider: &rdrive_core::CloudProvider,
+    current: &str,
+    max_text_w: f32,
+) -> bool {
+    let mut picked = false;
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 6.0;
+        if provider_icon(ui, &provider.id, 18.0)
+            .interact(egui::Sense::click())
+            .clicked()
+        {
+            picked = true;
+        }
+        let label = truncate_to_width(ui, &provider.label, 13.0, max_text_w);
+        if ui
+            .selectable_label(current == provider.id, label)
+            .on_hover_text(&provider.label)
+            .clicked()
+        {
+            picked = true;
+        }
+    });
+    picked
+}
+
+fn draw_provider_popup(
+    ctx: &egui::Context,
+    draft: &mut crate::viewmodel::NewCloudDraft,
+    providers: &[rdrive_core::CloudProvider],
+    anchor: egui::Rect,
+    just_opened: bool,
+) {
+    let width = anchor.width().max(PROVIDER_FIELD_WIDTH);
+    let content_width = width - 16.0; // popup frame horizontal margins
+    let text_max_w = content_width - 18.0 - 6.0 - 18.0;
+    let current = draft.provider.clone();
+    let mut chosen: Option<String> = None;
+
+    let area = egui::Area::new(egui::Id::new("rdrive-provider-popup"))
+        .order(egui::Order::Foreground)
+        .fixed_pos(egui::pos2(anchor.left(), anchor.bottom() + 4.0))
+        .show(ctx, |ui| {
+            egui::Frame::popup(ui.style()).show(ui, |ui| {
+                ui.set_width(content_width);
+                ui.spacing_mut().item_spacing = egui::vec2(6.0, 4.0);
+
+                let search = ui.add(
+                    egui::TextEdit::singleline(&mut draft.provider_filter)
+                        .hint_text("Pesquisar provedor...")
+                        .desired_width(f32::INFINITY),
+                );
+                if just_opened {
+                    search.request_focus();
+                }
+                ui.add_space(2.0);
+
+                let filter = draft.provider_filter.trim().to_lowercase();
+                let matches = |p: &rdrive_core::CloudProvider| {
+                    filter.is_empty()
+                        || p.label.to_lowercase().contains(&filter)
+                        || p.id.to_lowercase().contains(&filter)
+                };
+                let dark = ui.visuals().dark_mode;
+                let muted = theme::muted_color(dark);
+
+                egui::ScrollArea::vertical()
+                    .max_height(250.0)
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        let oauth: Vec<&rdrive_core::CloudProvider> =
+                            providers.iter().filter(|p| p.oauth && matches(p)).collect();
+                        let other: Vec<&rdrive_core::CloudProvider> = providers
+                            .iter()
+                            .filter(|p| !p.oauth && matches(p))
+                            .collect();
+                        if oauth.is_empty() && other.is_empty() {
+                            ui.label(
+                                RichText::new("Nenhum provedor encontrado.")
+                                    .small()
+                                    .color(muted),
+                            );
+                        }
+                        if !oauth.is_empty() {
+                            ui.label(
+                                RichText::new("Login no navegador (OAuth)")
+                                    .small()
+                                    .strong()
+                                    .color(muted),
+                            );
+                            for p in oauth {
+                                if provider_option_row(ui, p, &current, text_max_w) {
+                                    chosen = Some(p.id.clone());
+                                }
+                            }
+                        }
+                        if !other.is_empty() {
+                            if chosen.is_none() {
+                                ui.separator();
+                            }
+                            ui.label(
+                                RichText::new("Outros provedores rclone")
+                                    .small()
+                                    .strong()
+                                    .color(muted),
+                            );
+                            for p in other {
+                                if provider_option_row(ui, p, &current, text_max_w) {
+                                    chosen = Some(p.id.clone());
+                                }
+                            }
+                        }
+                    });
+            });
+        });
+
+    let popup_rect = area.response.rect;
+    if let Some(id) = chosen {
+        draft.provider = id;
+        draft.provider_open = false;
+        draft.provider_filter.clear();
+        return;
+    }
+    let escape = ctx.input(|i| i.key_pressed(egui::Key::Escape));
+    let pointer = ctx.input(|i| i.pointer.interact_pos());
+    let clicked_outside = ctx.input(|i| i.pointer.any_click())
+        && pointer.is_some_and(|p| !popup_rect.contains(p) && !anchor.contains(p));
+    if escape || clicked_outside {
+        draft.provider_open = false;
+        draft.provider_filter.clear();
     }
 }

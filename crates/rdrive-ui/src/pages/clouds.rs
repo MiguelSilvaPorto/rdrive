@@ -192,6 +192,7 @@ fn open_new_cloud_modal(vm: &mut ViewModel) {
         name: String::new(),
         provider,
         provider_filter: String::new(),
+        provider_open: false,
         option_values: std::collections::HashMap::new(),
         client_id: String::new(),
         client_secret: String::new(),
