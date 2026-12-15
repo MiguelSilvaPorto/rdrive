@@ -1,8 +1,8 @@
 use crate::theme;
 use crate::viewmodel::ViewModel;
 use crate::widgets::{
-    button, button_enabled, provider_fallback_icon, provider_icon, provider_icon_texture,
-    BtnKind,
+    button, button_enabled, icon_button, provider_fallback_icon, provider_icon,
+    provider_icon_texture, BtnKind,
 };
 use eframe::egui::{self, RichText};
 use egui_phosphor::regular as ph;
@@ -132,11 +132,33 @@ pub fn draw(ctx: &egui::Context, vm: &mut ViewModel, actions: &mut Vec<UiAction>
                     .spacing([8.0, 5.0])
                     .show(ui, |ui| {
                         ui.label("Ponto de montagem:");
-                        ui.add(
-                            egui::TextEdit::singleline(&mut draft.mount_point_text)
-                                .hint_text("automático (ex.: R:)")
-                                .desired_width(180.0),
-                        );
+                        ui.horizontal(|ui| {
+                            ui.add(
+                                egui::TextEdit::singleline(&mut draft.mount_point_text)
+                                    .hint_text("automático (ex.: R:)")
+                                    .desired_width(142.0),
+                            );
+                            if icon_button(
+                                ui,
+                                ph::FOLDER_OPEN,
+                                "Escolher pasta de montagem...",
+                                BtnKind::Secondary,
+                            )
+                            .clicked()
+                            {
+                                let mut dialog = rfd::FileDialog::new();
+                                let current = draft.mount_point_text.trim();
+                                if !current.is_empty()
+                                    && std::path::Path::new(current).is_dir()
+                                {
+                                    dialog = dialog.set_directory(current);
+                                }
+                                if let Some(folder) = dialog.pick_folder() {
+                                    draft.mount_point_text =
+                                        folder.to_string_lossy().to_string();
+                                }
+                            }
+                        });
                         ui.end_row();
 
                         if is_windows {
@@ -173,11 +195,33 @@ pub fn draw(ctx: &egui::Context, vm: &mut ViewModel, actions: &mut Vec<UiAction>
                         ui.end_row();
 
                         ui.label("Pasta de cache:");
-                        ui.add(
-                            egui::TextEdit::singleline(&mut draft.cache_dir_text)
-                                .hint_text("padrão do rclone")
-                                .desired_width(180.0),
-                        );
+                        ui.horizontal(|ui| {
+                            ui.add(
+                                egui::TextEdit::singleline(&mut draft.cache_dir_text)
+                                    .hint_text("padrão do rclone")
+                                    .desired_width(142.0),
+                            );
+                            if icon_button(
+                                ui,
+                                ph::FOLDER_OPEN,
+                                "Escolher pasta de cache...",
+                                BtnKind::Secondary,
+                            )
+                            .clicked()
+                            {
+                                let mut dialog = rfd::FileDialog::new();
+                                let current = draft.cache_dir_text.trim();
+                                if !current.is_empty()
+                                    && std::path::Path::new(current).is_dir()
+                                {
+                                    dialog = dialog.set_directory(current);
+                                }
+                                if let Some(folder) = dialog.pick_folder() {
+                                    draft.cache_dir_text =
+                                        folder.to_string_lossy().to_string();
+                                }
+                            }
+                        });
                         ui.end_row();
 
                         ui.label("Banda (MB/s):");

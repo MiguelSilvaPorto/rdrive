@@ -41,6 +41,7 @@ global-hotkey = "0.6"
 notify-rust = "4"
 auto-launch = "0.5"
 notify = "6"
+rfd = "0.18"
 
 # Faster incremental builds for debug binaries while keeping dependencies optimized
 # enough for a smooth egui UI.
