@@ -355,9 +355,23 @@ pub fn draw(ctx: &egui::Context, vm: &mut ViewModel, actions: &mut Vec<UiAction>
                 }
 
                 if !own_creds.is_empty() {
+                    let is_google_oauth =
+                        matches!(draft.provider.as_str(), "drive" | "google photos");
+                    let no_client_id = draft
+                        .option_values
+                        .get("client_id")
+                        .is_none_or(|v| v.trim().is_empty());
+                    if is_google_oauth && no_client_id {
+                        ui.add_space(4.0);
+                        ui.label(
+                            RichText::new("O Client ID partilhado do rclone é frequentemente limitado pelo Google (erro 403 rate_limit_exceeded). Recomenda-se criar e usar credenciais próprias abaixo.")
+                                .small()
+                                .color(theme::warn_color(ui.visuals().dark_mode)),
+                        );
+                    }
                     ui.add_space(4.0);
                     egui::CollapsingHeader::new("Credenciais próprias da aplicação (opcional)")
-                        .default_open(false)
+                        .default_open(is_google_oauth)
                         .show(ui, |ui| {
                             ui.label(
                                 RichText::new(format!(

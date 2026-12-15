@@ -436,6 +436,11 @@ fn compact_rclone_error(stderr: &[u8], stdout: &[u8]) -> String {
             "A porta local {OAUTH_CALLBACK_PORT} já está a ser usada por outra autenticação do rclone. Tente novamente."
         );
     }
+    if lower.contains("rate_limit_exceeded")
+        || (lower.contains("403") && lower.contains("rate limit"))
+    {
+        return "O Google bloqueou temporariamente o login com o Client ID partilhado do rclone (erro 403 rate_limit_exceeded). Crie o seu próprio OAuth Client ID/Secret no Google Cloud e preencha «Credenciais próprias da aplicação» (ver docs/OAUTH_BRANDING.md).".to_string();
+    }
     let lines: Vec<&str> = text
         .lines()
         .map(|l| l.trim())
