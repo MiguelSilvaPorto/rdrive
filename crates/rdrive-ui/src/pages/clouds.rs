@@ -1,5 +1,5 @@
 use crate::theme;
-use crate::viewmodel::{AboutModal, MountDraft, ViewModel};
+use crate::viewmodel::{AboutModal, CookieDraft, MountDraft, ViewModel};
 use crate::widgets::{
     button, button_enabled, card, kind_display_name, provider_icon, provider_label, BtnKind,
 };
@@ -248,6 +248,8 @@ fn draw_remote_card(
                     .show(ui, |ui| {
                         let text = if remote_is_oauth {
                             format!("{} Login não concluído", ph::WARNING)
+                        } else if remote.r#type == "terabox" {
+                            format!("{} Cookie em falta", ph::WARNING)
                         } else {
                             format!("{} Configuração incompleta", ph::WARNING)
                         };
@@ -302,6 +304,8 @@ fn draw_remote_card(
             ui.add_space(4.0);
             let hint = if remote_is_oauth {
                 "A autorização OAuth não foi concluída (este remote ainda não tem token de acesso). Volte a autenticar ou remova-o — não é possível montar nem explorar enquanto o login não terminar."
+            } else if remote.r#type == "terabox" {
+                "O cookie de sessão do TeraBox está em falta. Usa «Atualizar cookie» para colar um cookie novo copiado pela extensão — não é possível montar nem explorar sem sessão válida."
             } else {
                 "Faltam campos obrigatórios na configuração deste remote (ex.: URL, host ou credenciais). Complete com `rclone config` ou remova-o — não é possível montar nem explorar enquanto a configuração estiver incompleta."
             };
@@ -493,6 +497,19 @@ fn draw_remote_card(
             .clicked()
             {
                 vm.mount_modal = Some(MountDraft::new(remote.name.clone(), saved_settings.clone()));
+            }
+            if remote.r#type == "terabox"
+                && button(
+                    ui,
+                    format!("{}  Atualizar cookie", ph::LOCK),
+                    BtnKind::Ghost,
+                )
+                .clicked()
+            {
+                vm.terabox_cookie_modal = Some(CookieDraft {
+                    remote: remote.name.clone(),
+                    cookie: String::new(),
+                });
             }
             if button_enabled(
                 ui,

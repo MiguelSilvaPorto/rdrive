@@ -11,3 +11,5 @@ tokio.workspace = true
 auto-launch.workspace = true
 notify-rust.workspace = true
 tracing.workspace = true
+serde_json.workspace = true
+zip.workspace = true

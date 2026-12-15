@@ -72,6 +72,10 @@ impl ProviderOption {
     }
 }
 
+fn default_true() -> bool {
+    true
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct CloudProvider {
     pub id: String,
@@ -79,10 +83,14 @@ pub struct CloudProvider {
     /// Provider uses an OAuth flow opened in the browser (`token` option).
     #[serde(default)]
     pub oauth: bool,
-    /// Required configuration fields (for non-OAuth backends such as WebDAV,
-    /// SFTP, Crypt, Mega, ...).
+    /// Required/common configuration fields (non-OAuth backends such as
+    /// WebDAV, SFTP, Crypt, Mega, TeraBox, ...).
     #[serde(default)]
     pub options: Vec<ProviderOption>,
+    /// False for providers that need an extra rclone build/add-on not yet
+    /// installed (e.g. TeraBox).
+    #[serde(default = "default_true")]
+    pub available: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]

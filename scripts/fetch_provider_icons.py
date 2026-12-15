@@ -62,6 +62,7 @@ PROVIDERS = {
     "gofile": "gofile.io",
     "filen": "filen.io",
     "sia": "sia.tech",
+    "terabox": "terabox.com",
 }
 
 

@@ -1,0 +1,22 @@
+{
+  "manifest_version": 3,
+  "name": "Rdrive TeraBox Cookie",
+  "version": "1.0.0",
+  "description": "Copia o cookie de sessão do TeraBox para colocares no Rdrive.",
+  "permissions": ["cookies", "clipboardWrite"],
+  "host_permissions": [
+    "https://*.terabox.com/*",
+    "https://*.terabox.app/*",
+    "https://*.nephobox.com/*"
+  ],
+  "action": {
+    "default_title": "Copiar cookie TeraBox",
+    "default_popup": "popup.html",
+    "default_icon": {
+      "128": "icon-128.png"
+    }
+  },
+  "icons": {
+    "128": "icon-128.png"
+  }
+}

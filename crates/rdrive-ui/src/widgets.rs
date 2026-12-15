@@ -432,6 +432,7 @@ pub fn provider_icon_png(id: &str) -> Option<&'static [u8]> {
         "sia" => include_bytes!("../../../assets/providers/sia.png"),
         "storj" => include_bytes!("../../../assets/providers/storj.png"),
         "swift" => include_bytes!("../../../assets/providers/swift.png"),
+        "terabox" => include_bytes!("../../../assets/providers/terabox.png"),
         "ulozto" => include_bytes!("../../../assets/providers/ulozto.png"),
         "yandex" => include_bytes!("../../../assets/providers/yandex.png"),
         "zoho" => include_bytes!("../../../assets/providers/zoho.png"),

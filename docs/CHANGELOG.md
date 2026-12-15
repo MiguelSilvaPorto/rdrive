@@ -14,6 +14,7 @@ Notable user-facing changes to **Rdrive** are documented here. The format is bas
 
 - **Reescrita 100% Rust (workspace de crates)**: removida a dependência de Tauri/React/TypeScript/Vite/Node; interface nativa em `eframe`/`egui` no crate `rdrive-ui` e binário `rdrive-app`.
 - **Arquitetura modular**: crates `rdrive-core`, `rdrive-config`, `rdrive-cache`, `rdrive-rclone`, `rdrive-mount`, `rdrive-transfers`, `rdrive-explorer`, `rdrive-platform`, `rdrive-ui`, `rdrive-app` e `rdrive-dev`.
+- **Suporte TeraBox**: provedor TeraBox nativo através de um rclone com o backend `terabox` (fork `bclone`), instalado e gerido pela app em `rdrive/bin`; extensão de browser `extensions/terabox-cookie` para copiar o cookie de sessão; criação do remote com cookie, renovação do cookie na UI, e montagem/exploração/transferências/cache como nas restantes nuvens (ver `docs/TERABOX.md`).
 - **Crate de cache dedicada (`rdrive-cache`)**: cache de metadados com TTL/stale-while-revalidate, single-flight, evicção LRU, invalidação explícita por mutação e proveniência em cada leitura; configuração, inspeção em disco e limpeza segura do cache VFS do rclone; página «Cache» na UI.
 - **Suporte Windows + Linux**: montagem via WinFsp numa letra de unidade livre no Windows e FUSE no Linux; deteção de backend por SO e instalação do rclone via `winget`/`pkexec`.
 - **Runner de desenvolvimento com hot-swap (`cargo dev`)**: compila em segundo plano mantendo a app aberta e troca instantaneamente para a nova versão quando o build termina.

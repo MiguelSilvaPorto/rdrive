@@ -200,7 +200,7 @@ impl MountManager {
             }
         }
 
-        let mut cmd = Command::new(rdrive_rclone_bin());
+        let mut cmd = Command::new(rdrive_rclone::rclone_bin());
         cmd.kill_on_drop(false);
         cmd.args(build_mount_args(
             remote, &mount_dir, settings, vfs,
@@ -314,10 +314,6 @@ impl MountManager {
         }
         results
     }
-}
-
-fn rdrive_rclone_bin() -> String {
-    std::env::var("RDRIVE_RCLONE").unwrap_or_else(|_| "rclone".to_string())
 }
 
 /// Builds the rclone mount arguments shared by all platforms.

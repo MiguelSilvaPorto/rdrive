@@ -315,6 +315,22 @@ async fn handle_action(backend: Arc<Backend>, action: UiAction) {
                 }
             }
         }
+        UiAction::UpdateTeraBoxCookie { remote, cookie } => {
+            match rdrive_rclone::update_terabox_cookie(&remote, &cookie).await {
+                Ok(msg) => {
+                    let mounted = backend.mounts.mount_point(&remote).is_some();
+                    backend.cache.invalidate_remote(&remote);
+                    let message = if mounted {
+                        format!("{msg} Desmonte e volte a montar para aplicar a nova sessão.")
+                    } else {
+                        msg
+                    };
+                    backend.toast(ToastKind::Success, message);
+                    backend.refresh_remotes().await;
+                }
+                Err(e) => backend.send_error(e),
+            }
+        }
         UiAction::DeleteRemote { remote } => {
             if backend.mounts.mount_point(&remote).is_some() {
                 backend.send_error("Desmonte o drive antes de removê-lo.");
@@ -455,6 +471,22 @@ async fn handle_action(backend: Arc<Backend>, action: UiAction) {
             }
             Err(e) => backend.send_error(e),
         },
+        UiAction::InstallTeraBoxRclone => {
+            backend.toast(
+                ToastKind::Info,
+                "A descarregar suporte TeraBox (rclone com backend TeraBox)...",
+            );
+            match rdrive_platform::install_terabox_rclone().await {
+                Ok(msg) => {
+                    backend.toast(ToastKind::Success, msg);
+                    backend.refresh_environment().await;
+                    let providers = rdrive_rclone::list_providers().await;
+                    let _ = backend.tx.send(BackendEvent::Providers(providers));
+                    backend.refresh_remotes().await;
+                }
+                Err(e) => backend.send_error(e),
+            }
+        }
         UiAction::LoadExplorer {
             request_id,
             remote,

@@ -127,6 +127,11 @@ pub struct NewCloudDraft {
     pub busy: bool,
 }
 
+pub struct CookieDraft {
+    pub remote: String,
+    pub cookie: String,
+}
+
 pub struct MoveDraft {
     pub source: String,
     pub destination: String,
@@ -202,6 +207,7 @@ pub struct ViewModel {
 
     pub mount_modal: Option<MountDraft>,
     pub new_cloud: Option<NewCloudDraft>,
+    pub terabox_cookie_modal: Option<CookieDraft>,
     pub new_folder_name: Option<String>,
     pub move_modal: Option<MoveDraft>,
     pub preview_modal: Option<PreviewDraft>,
@@ -213,6 +219,7 @@ pub struct ViewModel {
     pub transfer_form: TransferForm,
 
     pub installing_rclone: bool,
+    pub installing_terabox: bool,
     pub vfs_scanning: bool,
     pub tray_speed_note: bool,
     /// Remote currently going through an interactive OAuth (re)login.
@@ -241,6 +248,7 @@ impl ViewModel {
             storage_view: StorageView::default(),
             mount_modal: None,
             new_cloud: None,
+            terabox_cookie_modal: None,
             new_folder_name: None,
             move_modal: None,
             preview_modal: None,
@@ -251,6 +259,7 @@ impl ViewModel {
             confirm_empty_trash: None,
             transfer_form: TransferForm::default(),
             installing_rclone: false,
+            installing_terabox: false,
             vfs_scanning: false,
             tray_speed_note: true,
             auth_busy: None,
@@ -394,6 +403,9 @@ impl ViewModel {
                 }
             }
             BackendEvent::Providers(list) => {
+                if list.iter().any(|p| p.id == "terabox" && p.available) {
+                    self.installing_terabox = false;
+                }
                 if let Some(new_cloud) = &mut self.new_cloud {
                     if new_cloud.provider.is_empty()
                         || !list.iter().any(|p| p.id == new_cloud.provider)
@@ -418,11 +430,9 @@ impl ViewModel {
                         ToastKind::Info => {}
                     }
                 }
-                if self.installing_rclone && kind != ToastKind::Error {
+                if kind != ToastKind::Info {
                     self.installing_rclone = false;
-                }
-                if kind == ToastKind::Error && self.installing_rclone {
-                    self.installing_rclone = false;
+                    self.installing_terabox = false;
                 }
                 self.toast(kind, message);
             }

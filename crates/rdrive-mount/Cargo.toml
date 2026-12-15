@@ -6,6 +6,7 @@ edition.workspace = true
 [dependencies]
 rdrive-core.workspace = true
 rdrive-cache.workspace = true
+rdrive-rclone.workspace = true
 tokio.workspace = true
 sysinfo.workspace = true
 dirs.workspace = true

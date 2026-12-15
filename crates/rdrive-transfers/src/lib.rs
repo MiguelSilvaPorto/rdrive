@@ -146,9 +146,7 @@ impl TransferManager {
         }
         self.emit(BackendEvent::TransferUpdate(job));
 
-        let mut child = Command::new(
-            std::env::var("RDRIVE_RCLONE").unwrap_or_else(|_| "rclone".to_string()),
-        )
+        let mut child = Command::new(rdrive_rclone::rclone_bin())
         .arg("copy")
         .arg(&source)
         .arg(&dest)

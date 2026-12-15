@@ -26,6 +26,11 @@ pub enum UiAction {
     ReconnectRemote {
         remote: String,
     },
+    /// Replaces the session cookie stored in a TeraBox remote's config.
+    UpdateTeraBoxCookie {
+        remote: String,
+        cookie: String,
+    },
     CancelAuth,
     MountRemote {
         remote: String,
@@ -49,6 +54,7 @@ pub enum UiAction {
         force: bool,
     },
     InstallRclone,
+    InstallTeraBoxRclone,
     LoadExplorer {
         request_id: String,
         remote: String,

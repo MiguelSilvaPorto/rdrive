@@ -76,8 +76,32 @@ pub fn cancel_active_auth() -> bool {
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
 use tokio::process::Command;
 
+/// Directory where Rdrive stores its own rclone build (used for the TeraBox
+/// capable rclone).
+pub fn managed_bin_dir() -> PathBuf {
+    dirs::data_local_dir()
+        .or_else(dirs::config_dir)
+        .unwrap_or_else(std::env::temp_dir)
+        .join("rdrive")
+        .join("bin")
+}
+
+/// Path of the managed rclone executable downloaded by Rdrive.
+pub fn managed_rclone_path() -> PathBuf {
+    managed_bin_dir().join(if cfg!(windows) { "rclone.exe" } else { "rclone" })
+}
+
 pub fn rclone_bin() -> String {
-    std::env::var("RDRIVE_RCLONE").unwrap_or_else(|_| "rclone".to_string())
+    if let Ok(path) = std::env::var("RDRIVE_RCLONE") {
+        if !path.trim().is_empty() {
+            return path;
+        }
+    }
+    let managed = managed_rclone_path();
+    if managed.is_file() {
+        return managed.to_string_lossy().to_string();
+    }
+    "rclone".to_string()
 }
 
 fn command() -> Command {
@@ -157,7 +181,38 @@ const POPULAR_PROVIDERS: &[&str] = &[
     "google photos",
     "hidrive",
     "mega",
+    "terabox",
 ];
+
+fn sort_providers(providers: &mut [CloudProvider]) {
+    providers.sort_by(|a, b| {
+        let rank = |id: &str| {
+            POPULAR_PROVIDERS
+                .iter()
+                .position(|p| *p == id)
+                .unwrap_or(usize::MAX)
+        };
+        rank(&a.id)
+            .cmp(&rank(&b.id))
+            .then_with(|| a.label.to_lowercase().cmp(&b.label.to_lowercase()))
+    });
+}
+
+fn synthetic_terabox_provider() -> CloudProvider {
+    CloudProvider {
+        id: "terabox".to_string(),
+        label: "TeraBox".to_string(),
+        oauth: false,
+        available: false,
+        options: vec![rdrive_core::ProviderOption {
+            name: "cookie".to_string(),
+            help: "Cookie da sessão TeraBox: cola o valor ndus ou o cookie completo copiado pela extensão (extensions/terabox-cookie).".to_string(),
+            is_password: true,
+            default: String::new(),
+            required: true,
+        }],
+    }
+}
 
 fn clean_provider_label(description: &str, id: &str) -> String {
     let first = description.lines().next().unwrap_or("").trim();
@@ -241,21 +296,12 @@ fn parse_providers(json: &str) -> Vec<CloudProvider> {
                 label: clean_provider_label(&p.description, &p.name),
                 oauth,
                 options,
+                available: true,
             }
         })
         .collect();
 
-    providers.sort_by(|a, b| {
-        let rank = |id: &str| {
-            POPULAR_PROVIDERS
-                .iter()
-                .position(|p| *p == id)
-                .unwrap_or(usize::MAX)
-        };
-        rank(&a.id)
-            .cmp(&rank(&b.id))
-            .then_with(|| a.label.to_lowercase().cmp(&b.label.to_lowercase()))
-    });
+    sort_providers(&mut providers);
     providers
 }
 
@@ -298,29 +344,43 @@ fn fallback_providers() -> Vec<CloudProvider> {
             label: label.to_string(),
             oauth,
             options,
+            available: true,
         }
     })
     .collect()
 }
 
-/// Lists every backend supported by the installed rclone (`rclone config
-/// providers`), including its required options and whether it uses OAuth.
-/// Result is cached after the first successful call.
+/// Lists every backend supported by the active rclone binary (`rclone config
+/// providers`), including its required/common options and whether it uses
+/// OAuth. The cache is keyed by the active binary path so installing the
+/// TeraBox-capable rclone refreshes the provider list automatically.
 pub async fn list_providers() -> Vec<CloudProvider> {
-    static CACHE: std::sync::OnceLock<Vec<CloudProvider>> = std::sync::OnceLock::new();
-    if let Some(cached) = CACHE.get() {
-        return cached.clone();
-    }
-    match run_rclone(&["config", "providers"]).await {
-        Ok(out) => {
-            let providers = parse_providers(&out);
-            if !providers.is_empty() {
-                let _ = CACHE.set(providers.clone());
+    static CACHE: std::sync::OnceLock<
+        Mutex<Option<(String, Vec<CloudProvider>)>>,
+    > = std::sync::OnceLock::new();
+    let bin = rclone_bin();
+    let cache = CACHE.get_or_init(|| Mutex::new(None));
+    {
+        let guard = cache.lock().unwrap();
+        if let Some((cached_bin, providers)) = guard.as_ref() {
+            if cached_bin == &bin {
+                return providers.clone();
             }
-            providers
         }
-        Err(_) => fallback_providers(),
     }
+    let mut providers = match run_rclone(&["config", "providers"]).await {
+        Ok(out) => parse_providers(&out),
+        Err(_) => fallback_providers(),
+    };
+    if providers.is_empty() {
+        providers = fallback_providers();
+    }
+    if !providers.iter().any(|p| p.id == "terabox") {
+        providers.push(synthetic_terabox_provider());
+        sort_providers(&mut providers);
+    }
+    *cache.lock().unwrap() = Some((bin, providers.clone()));
+    providers
 }
 
 async fn config_dump() -> serde_json::Map<String, serde_json::Value> {
@@ -556,6 +616,39 @@ async fn set_config_values(remote: &str, values: &[(&str, &str)]) -> Result<(), 
         let _ = tokio::fs::remove_file(&tmp).await;
     }
     Ok(())
+}
+
+/// Replaces the cookie of an existing TeraBox remote directly in rclone.conf
+/// (rclone's `config update` is avoided because it can re-enter interactive
+/// prompts). Accepts either the full `Cookie:` header pasted from the browser
+/// extension or just the value of the `ndus` cookie.
+pub async fn update_terabox_cookie(remote: &str, cookie: &str) -> Result<String, String> {
+    let remote = remote.trim().trim_end_matches(':');
+    let mut cookie = cookie.trim();
+    if cookie
+        .get(..7)
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("cookie:"))
+    {
+        cookie = cookie[7..].trim();
+    }
+    if cookie.is_empty() {
+        return Err("O cookie do TeraBox não pode estar vazio.".to_string());
+    }
+    let dump = config_dump().await;
+    let Some(entry) = dump.get(remote) else {
+        return Err(format!("Remote '{remote}' não encontrado em rclone.conf."));
+    };
+    let kind = entry
+        .get("type")
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    if kind != "terabox" {
+        return Err(format!(
+            "O remote '{remote}' não é do tipo TeraBox (tipo atual: {kind})."
+        ));
+    }
+    set_config_values(remote, &[("cookie", cookie)]).await?;
+    Ok(format!("Cookie do TeraBox atualizado para '{remote}'."))
 }
 
 /// Returns true when the remote exists in the config but is not usable yet

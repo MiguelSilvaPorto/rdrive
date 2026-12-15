@@ -402,6 +402,7 @@ pub fn draw(ctx: &egui::Context, vm: &mut ViewModel, actions: &mut Vec<UiAction>
     // ------------------------------------------------------------------
     let providers = vm.providers.clone();
     let mut close_new_cloud = false;
+    let mut start_install_terabox = false;
     if let Some(draft) = vm.new_cloud.as_mut() {
         let mut open = true;
         let mut open_win = true;
@@ -435,6 +436,12 @@ pub fn draw(ctx: &egui::Context, vm: &mut ViewModel, actions: &mut Vec<UiAction>
                     .cloned()
                     .collect();
                 let portal_hint = provider_portal_hint(&draft.provider);
+                let provider_available = selected.as_ref().map(|p| p.available).unwrap_or(true);
+                let provider_label_text = selected
+                    .as_ref()
+                    .map(|p| p.label.clone())
+                    .unwrap_or_else(|| draft.provider.clone());
+                let installing_terabox = vm.installing_terabox;
                 let busy = draft.busy;
 
                 ui.label(if is_oauth {
@@ -443,6 +450,40 @@ pub fn draw(ctx: &egui::Context, vm: &mut ViewModel, actions: &mut Vec<UiAction>
                     "Dê um nome ao remote, escolha o provedor e configure os campos necessários."
                 });
                 ui.add_space(4.0);
+                if !provider_available {
+                    ui.add_space(4.0);
+                    ui.label(
+                        RichText::new(format!(
+                            "{} requer suporte adicional no rclone (backend TeraBox). Instala o rclone com TeraBox para poderes criar e montar esta nuvem."
+                            , provider_label_text
+                        ))
+                        .small()
+                        .color(theme::warn_color(ui.visuals().dark_mode)),
+                    );
+                    ui.add_space(2.0);
+                    if installing_terabox {
+                        ui.horizontal(|ui| {
+                            ui.spinner();
+                            ui.label("A descarregar suporte TeraBox...");
+                        });
+                    } else if button(
+                        ui,
+                        format!("{}  Instalar suporte TeraBox", ph::CLOUD_ARROW_DOWN),
+                        BtnKind::Primary,
+                    )
+                    .clicked()
+                    {
+                        start_install_terabox = true;
+                    }
+                } else if draft.provider == "terabox" {
+                    ui.add_space(3.0);
+                    ui.label(
+                        RichText::new("TeraBox: inicia sessão em terabox.com no browser e usa a extensão em extensions/terabox-cookie (Carregar sem compactação) para copiar o cookie. Cola aqui o cookie completo ou apenas o valor ndus.")
+                            .small()
+                            .color(theme::muted_color(ui.visuals().dark_mode)),
+                    );
+                }
+
                 let mut provider_anchor: Option<egui::Rect> = None;
                 let mut just_opened = false;
                 egui::Grid::new("new-cloud-grid")
@@ -505,7 +546,9 @@ pub fn draw(ctx: &egui::Context, vm: &mut ViewModel, actions: &mut Vec<UiAction>
                             .expect("inserted above");
                         ui.horizontal(|ui| {
                             option_label(ui, opt, 12.5, 112.0);
-                            let masked = opt.is_password || opt.name.contains("secret");
+                            let masked = opt.is_password
+                                || opt.name.contains("secret")
+                                || opt.name.contains("cookie");
                             let edit = egui::TextEdit::singleline(value)
                                 .desired_width(176.0);
                             ui.add_enabled(
@@ -559,7 +602,8 @@ pub fn draw(ctx: &egui::Context, vm: &mut ViewModel, actions: &mut Vec<UiAction>
                                         option_label(ui, opt, 12.5, 112.0);
                                         let masked = opt.is_password
                                             || opt.name.contains("secret")
-                                            || opt.name.contains("token");
+                                            || opt.name.contains("token")
+                                            || opt.name.contains("cookie");
                                         let edit = egui::TextEdit::singleline(value)
                                             .hint_text(if opt.default.is_empty() {
                                                 "opcional".to_string()
@@ -617,7 +661,8 @@ pub fn draw(ctx: &egui::Context, vm: &mut ViewModel, actions: &mut Vec<UiAction>
                                                 format!("padrão: {}", opt.default)
                                             };
                                             let masked = opt.is_password
-                                                || opt.name.contains("secret");
+                                                || opt.name.contains("secret")
+                                                || opt.name.contains("cookie");
                                             let edit = egui::TextEdit::singleline(value)
                                                 .hint_text(hint)
                                                 .desired_width(166.0);
@@ -671,6 +716,7 @@ pub fn draw(ctx: &egui::Context, vm: &mut ViewModel, actions: &mut Vec<UiAction>
                         !busy
                             && !draft.name.trim().is_empty()
                             && selected.is_some()
+                            && provider_available
                             && options_ready,
                     )
                     .clicked()
@@ -713,6 +759,10 @@ pub fn draw(ctx: &egui::Context, vm: &mut ViewModel, actions: &mut Vec<UiAction>
             }
             close_new_cloud = true;
         }
+    }
+    if start_install_terabox {
+        vm.installing_terabox = true;
+        actions.push(UiAction::InstallTeraBoxRclone);
     }
     if close_new_cloud {
         vm.new_cloud = None;
@@ -851,6 +901,69 @@ pub fn draw(ctx: &egui::Context, vm: &mut ViewModel, actions: &mut Vec<UiAction>
         } else if !open {
             vm.confirm_delete_remote = None;
         }
+    }
+
+    // ------------------------------------------------------------------
+    // Update TeraBox cookie
+    // ------------------------------------------------------------------
+    let mut close_cookie = false;
+    if let Some(draft) = vm.terabox_cookie_modal.as_mut() {
+        let mut open = true;
+        let mut open_win = true;
+        let mut confirm = false;
+        modal(
+            ctx,
+            "terabox-cookie",
+            "Atualizar cookie TeraBox",
+            440.0,
+            Some(&mut open_win),
+            |ui| {
+                ui.label(format!("Novo cookie de sessão para '{}':", draft.remote));
+                ui.label(
+                    RichText::new("Inicia sessão em terabox.com, copia o cookie com a extensão em extensions/terabox-cookie e cola aqui. Podes colar o cookie completo ou apenas o valor ndus. Se o remote estiver montado, desmonte e volte a montar depois de guardar.")
+                        .small()
+                        .color(theme::muted_color(ui.visuals().dark_mode)),
+                );
+                ui.add_space(4.0);
+                ui.add(
+                    egui::TextEdit::singleline(&mut draft.cookie)
+                        .password(true)
+                        .hint_text("ndus=... ou cookie completo")
+                        .desired_width(410.0),
+                );
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    if button_enabled(
+                        ui,
+                        format!("{}  Guardar cookie", ph::CHECK),
+                        BtnKind::Primary,
+                        !draft.cookie.trim().is_empty(),
+                    )
+                    .clicked()
+                    {
+                        confirm = true;
+                    }
+                    if button(ui, "Cancelar", BtnKind::Secondary).clicked() {
+                        open = false;
+                    }
+                });
+            },
+        );
+        if !open_win {
+            open = false;
+        }
+        if confirm {
+            actions.push(UiAction::UpdateTeraBoxCookie {
+                remote: draft.remote.clone(),
+                cookie: draft.cookie.clone(),
+            });
+            close_cookie = true;
+        } else if !open {
+            close_cookie = true;
+        }
+    }
+    if close_cookie {
+        vm.terabox_cookie_modal = None;
     }
 
     // ------------------------------------------------------------------

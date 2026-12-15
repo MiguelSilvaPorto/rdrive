@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="pt">
+  <head>
+    <meta charset="utf-8" />
+    <title>Rdrive TeraBox Cookie</title>
+    <style>
+      body {
+        margin: 0;
+        width: 320px;
+        padding: 14px;
+        background: #1c1f27;
+        color: #e6eaf2;
+        font: 13px/1.45 "Segoe UI", system-ui, sans-serif;
+      }
+      h1 {
+        margin: 0 0 6px;
+        font-size: 15px;
+      }
+      p {
+        margin: 0 0 10px;
+        color: #9aa3b5;
+        font-size: 12px;
+      }
+      button {
+        width: 100%;
+        margin-bottom: 8px;
+        padding: 8px 10px;
+        border-radius: 8px;
+        border: 1px solid #3d465a;
+        background: #2b303c;
+        color: #e6eaf2;
+        font: inherit;
+        cursor: pointer;
+      }
+      button.primary {
+        background: #3a74e2;
+        border-color: #4884f4;
+        color: #fff;
+        font-weight: 600;
+      }
+      button:hover {
+        filter: brightness(1.12);
+      }
+      #status {
+        margin-top: 4px;
+        font-size: 12px;
+        color: #7fd39a;
+        white-space: pre-wrap;
+      }
+      #status.error {
+        color: #f08c8c;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>Rdrive · TeraBox</h1>
+    <p>
+      Inicia sessão em <b>terabox.com</b>, abre esta extensão e copia o cookie.
+      Depois cola-o no Rdrive em <b>Nova nuvem → TeraBox</b>.
+    </p>
+    <button id="copy-full" class="primary">Copiar cookie completo</button>
+    <button id="copy-ndus">Copiar só o valor ndus</button>
+    <div id="status"></div>
+    <script src="popup.js"></script>
+  </body>
+</html>

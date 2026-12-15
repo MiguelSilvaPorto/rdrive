@@ -16,6 +16,8 @@ Estado do projeto e notas técnicas. Ver `CHANGELOG.md` para o histórico.
 - Explorador: `rdrive-explorer`. Fast-path da pasta montada só para categoria Meu Drive na raiz, com `spawn_blocking` + timeout de 4s; caso contrário `rclone lsjson` em streaming. Recentes/Lixeira usam `rclone backend query` (nunca o mount) com timeout de 25s.
 - Tray/atalho global/ciclo de vida em `rdrive-app/src/app.rs`. Fechar a janela esconde para o tray; «Sair» no menu do tray desmonta tudo e interrompe transferências.
 
+- TeraBox: não existe no rclone oficial; `rdrive-platform::install_terabox_rclone` descarrega o fork `bclone` (backend `terabox`) para `%LOCALAPPDATA%\rdrive\bin\rclone.exe` e `rdrive_rclone::rclone_bin()` passa a preferi-lo em todos os comandos. O remote usa a opção `cookie` (extraída pela extensão `extensions/terabox-cookie`); `UiAction::UpdateTeraBoxCookie` atualiza o cookie diretamente no `rclone.conf` sem `rclone config update`. Ver `docs/TERABOX.md`.
+
 ## Desenvolvimento
 
 - `cargo dev` (crate `rdrive-dev`): observa `crates/` e `Cargo.toml`, compila `rdrive-app` em segundo plano mantendo a app aberta (corre cópias versionadas em `.rdrive-dev/runs/`) e faz hot-swap quando o build tem sucesso.
