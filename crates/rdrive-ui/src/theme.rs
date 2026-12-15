@@ -6,10 +6,11 @@ use std::path::{Path, PathBuf};
 pub fn init(ctx: &egui::Context) {
     setup_fonts(ctx);
     ctx.all_styles_mut(|style| {
-        style.spacing.item_spacing = egui::vec2(8.0, 8.0);
-        style.spacing.button_padding = egui::vec2(12.0, 6.0);
-        style.spacing.interact_size.y = 32.0;
-        style.spacing.window_margin = egui::Margin::same(14);
+        style.spacing.item_spacing = egui::vec2(8.0, 6.0);
+        style.spacing.button_padding = egui::vec2(10.0, 5.0);
+        style.spacing.interact_size.y = 26.0;
+        // Keep modal/window padding and title bars compact.
+        style.spacing.window_margin = egui::Margin::symmetric(10, 8);
         style.spacing.menu_margin = egui::Margin::same(8);
     });
 }

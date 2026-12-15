@@ -203,8 +203,11 @@ pub fn draw(ctx: &egui::Context, vm: &mut ViewModel, actions: &mut Vec<UiAction>
             .open(&mut open_win)
             .collapsible(false)
             .resizable(false)
+            .default_width(404.0)
+            .max_width(430.0)
             .show(ctx, |ui| {
-                ui.set_max_width(460.0);
+                ui.spacing_mut().item_spacing = egui::vec2(8.0, 5.0);
+                ui.set_max_width(400.0);
                 let selected = providers.iter().find(|p| p.id == draft.provider).cloned();
                 let is_oauth = selected.as_ref().is_some_and(|p| p.oauth);
                 let required_options = selected
@@ -221,12 +224,14 @@ pub fn draw(ctx: &egui::Context, vm: &mut ViewModel, actions: &mut Vec<UiAction>
                 ui.add_space(4.0);
                 egui::Grid::new("new-cloud-grid")
                     .num_columns(2)
-                    .spacing([10.0, 6.0])
+                    .spacing([8.0, 5.0])
                     .show(ui, |ui| {
                         ui.label("Nome:");
                         ui.add_enabled(
                             !busy,
-                            egui::TextEdit::singleline(&mut draft.name).hint_text("ex.: gdrive"),
+                            egui::TextEdit::singleline(&mut draft.name)
+                                .hint_text("ex.: gdrive")
+                                .desired_width(220.0),
                         );
                         ui.end_row();
 
@@ -235,7 +240,7 @@ pub fn draw(ctx: &egui::Context, vm: &mut ViewModel, actions: &mut Vec<UiAction>
                             !busy,
                             egui::TextEdit::singleline(&mut draft.provider_filter)
                                 .hint_text("filtrar a lista (opcional)")
-                                .desired_width(260.0),
+                                .desired_width(220.0),
                         );
                         ui.end_row();
 
@@ -247,8 +252,8 @@ pub fn draw(ctx: &egui::Context, vm: &mut ViewModel, actions: &mut Vec<UiAction>
                                 .map(|p| p.label.clone())
                                 .unwrap_or_else(|| draft.provider.clone());
                             egui::ComboBox::from_id_salt("new-cloud-provider")
-                                .width(260.0)
-                                .height(320.0)
+                                .width(220.0)
+                                .height(300.0)
                                 .selected_text(selected_label)
                                 .show_ui(ui, |ui| {
                                     let filter = draft.provider_filter.trim().to_lowercase();
@@ -359,7 +364,7 @@ pub fn draw(ctx: &egui::Context, vm: &mut ViewModel, actions: &mut Vec<UiAction>
                                 label.on_hover_text(&opt.help);
                             }
                             let edit =
-                                egui::TextEdit::singleline(value).desired_width(230.0);
+                                egui::TextEdit::singleline(value).desired_width(180.0);
                             ui.add_enabled(
                                 !busy,
                                 if opt.is_password {
@@ -385,14 +390,14 @@ pub fn draw(ctx: &egui::Context, vm: &mut ViewModel, actions: &mut Vec<UiAction>
                             ui.add_space(4.0);
                             egui::Grid::new("new-cloud-oauth-grid")
                                 .num_columns(2)
-                                .spacing([10.0, 6.0])
+                                .spacing([8.0, 5.0])
                                 .show(ui, |ui| {
                                     ui.label("Client ID:");
                                     ui.add_enabled(
                                         !busy,
                                         egui::TextEdit::singleline(&mut draft.client_id)
                                             .hint_text("ex.: 123456-abc.apps.googleusercontent.com")
-                                            .desired_width(260.0),
+                                            .desired_width(210.0),
                                     );
                                     ui.end_row();
                                     ui.label("Client Secret:");
@@ -401,7 +406,7 @@ pub fn draw(ctx: &egui::Context, vm: &mut ViewModel, actions: &mut Vec<UiAction>
                                         egui::TextEdit::singleline(&mut draft.client_secret)
                                             .hint_text("GOCSPX-...")
                                             .password(true)
-                                            .desired_width(260.0),
+                                            .desired_width(210.0),
                                     );
                                     ui.end_row();
                                 });
