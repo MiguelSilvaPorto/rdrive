@@ -26,6 +26,42 @@ fn mode_short(mode: &str) -> &'static str {
     }
 }
 
+fn option_label(
+    ui: &mut egui::Ui,
+    opt: &rdrive_core::ProviderOption,
+    size: f32,
+    width: f32,
+) -> egui::Response {
+    let resp = ui.add_sized(
+        [width, 18.0],
+        egui::Label::new(RichText::new(opt.label()).size(size)).truncate(),
+    );
+    let tooltip = if opt.help.is_empty() {
+        opt.name.clone()
+    } else {
+        opt.help.clone()
+    };
+    resp.on_hover_text(tooltip)
+}
+
+fn provider_portal_hint(id: &str) -> &'static str {
+    match id {
+        "drive" | "google photos" => {
+            "Cria um OAuth Client ID (Desktop app) no Google Cloud Console."
+        }
+        "onedrive" | "sharepoint" => {
+            "Regista uma aplicação no Microsoft Entra ID (App registrations)."
+        }
+        "dropbox" => "Cria uma app no Dropbox App Console.",
+        "box" => "Cria uma app no Box Developer Console.",
+        "pcloud" => "Cria uma app no pCloud App Console.",
+        "yandex" => "Cria uma app OAuth no Yandex Developer Console.",
+        "hidrive" => "Cria uma app no HiDrive / IONOS Developer Console.",
+        "jottacloud" => "Configura as credenciais no Jottacloud WebDAV/API.",
+        _ => "Usa o portal de programador do provedor.",
+    }
+}
+
 pub fn draw(ctx: &egui::Context, vm: &mut ViewModel, actions: &mut Vec<UiAction>) {
     let dark = ctx.style().visuals.dark_mode;
 
@@ -213,16 +249,36 @@ pub fn draw(ctx: &egui::Context, vm: &mut ViewModel, actions: &mut Vec<UiAction>
                 ui.set_max_width(400.0);
                 let selected = providers.iter().find(|p| p.id == draft.provider).cloned();
                 let is_oauth = selected.as_ref().is_some_and(|p| p.oauth);
-                let required_options = selected
+                let all_options = selected
                     .as_ref()
                     .map(|p| p.options.clone())
                     .unwrap_or_default();
+                let required_options: Vec<rdrive_core::ProviderOption> = all_options
+                    .iter()
+                    .filter(|o| o.required)
+                    .cloned()
+                    .collect();
+                let own_creds: Vec<rdrive_core::ProviderOption> = all_options
+                    .iter()
+                    .filter(|o| {
+                        !o.required && (o.name == "client_id" || o.name == "client_secret")
+                    })
+                    .cloned()
+                    .collect();
+                let other_options: Vec<rdrive_core::ProviderOption> = all_options
+                    .iter()
+                    .filter(|o| {
+                        !o.required && o.name != "client_id" && o.name != "client_secret"
+                    })
+                    .cloned()
+                    .collect();
+                let portal_hint = provider_portal_hint(&draft.provider);
                 let busy = draft.busy;
 
                 ui.label(if is_oauth {
                     "Dê um nome ao remote e escolha o provedor. O rclone abre o navegador para autorizar a conta."
                 } else {
-                    "Dê um nome ao remote, escolha o provedor e preencha os campos obrigatórios."
+                    "Dê um nome ao remote, escolha o provedor e configure os campos necessários."
                 });
                 ui.add_space(4.0);
                 let mut provider_anchor: Option<egui::Rect> = None;
@@ -286,67 +342,117 @@ pub fn draw(ctx: &egui::Context, vm: &mut ViewModel, actions: &mut Vec<UiAction>
                             .get_mut(&opt.name)
                             .expect("inserted above");
                         ui.horizontal(|ui| {
-                            let label = ui.label(
-                                RichText::new(opt.label())
-                                    .small()
-                                    .color(theme::muted_color(ui.visuals().dark_mode)),
-                            );
-                            if !opt.help.is_empty() {
-                                label.on_hover_text(&opt.help);
-                            }
-                            let edit =
-                                egui::TextEdit::singleline(value).desired_width(180.0);
+                            option_label(ui, opt, 12.5, 112.0);
+                            let masked = opt.is_password || opt.name.contains("secret");
+                            let edit = egui::TextEdit::singleline(value)
+                                .desired_width(176.0);
                             ui.add_enabled(
                                 !busy,
-                                if opt.is_password {
-                                    edit.password(true)
-                                } else {
-                                    edit
-                                },
+                                if masked { edit.password(true) } else { edit },
                             );
                         });
                     }
                 }
 
-                if is_oauth {
+                if !own_creds.is_empty() {
                     ui.add_space(4.0);
-                    egui::CollapsingHeader::new("Credenciais OAuth próprias (opcional)")
+                    egui::CollapsingHeader::new("Credenciais próprias da aplicação (opcional)")
                         .default_open(false)
                         .show(ui, |ui| {
                             ui.label(
-                                RichText::new("Para o ecrã de login do Google mostrar «Rdrive» e o ícone da app em vez de «rclone», use um Client ID/Secret do seu próprio projeto Google Cloud (ver docs/GOOGLE_OAUTH.md).")
-                                    .small()
-                                    .color(theme::muted_color(ui.visuals().dark_mode)),
+                                RichText::new(format!(
+                                    "Use as credenciais da sua própria aplicação no provedor para o ecrã de autorização mostrar o nome e o ícone da app em vez de «rclone». {portal_hint} (ver docs/OAUTH_BRANDING.md)"
+                                ))
+                                .small()
+                                .color(theme::muted_color(ui.visuals().dark_mode)),
                             );
                             ui.add_space(4.0);
                             egui::Grid::new("new-cloud-oauth-grid")
                                 .num_columns(2)
                                 .spacing([8.0, 5.0])
                                 .show(ui, |ui| {
-                                    ui.label("Client ID:");
-                                    ui.add_enabled(
-                                        !busy,
-                                        egui::TextEdit::singleline(&mut draft.client_id)
-                                            .hint_text("ex.: 123456-abc.apps.googleusercontent.com")
-                                            .desired_width(210.0),
-                                    );
-                                    ui.end_row();
-                                    ui.label("Client Secret:");
-                                    ui.add_enabled(
-                                        !busy,
-                                        egui::TextEdit::singleline(&mut draft.client_secret)
-                                            .hint_text("GOCSPX-...")
-                                            .password(true)
-                                            .desired_width(210.0),
-                                    );
-                                    ui.end_row();
+                                    for opt in &own_creds {
+                                        draft
+                                            .option_values
+                                            .entry(opt.name.clone())
+                                            .or_default();
+                                        let value = draft
+                                            .option_values
+                                            .get_mut(&opt.name)
+                                            .expect("inserted above");
+                                        option_label(ui, opt, 12.5, 112.0);
+                                        let masked = opt.is_password
+                                            || opt.name.contains("secret")
+                                            || opt.name.contains("token");
+                                        let edit = egui::TextEdit::singleline(value)
+                                            .hint_text(if opt.default.is_empty() {
+                                                "opcional".to_string()
+                                            } else {
+                                                format!("padrão: {}", opt.default)
+                                            })
+                                            .desired_width(176.0);
+                                        ui.add_enabled(
+                                            !busy,
+                                            if masked { edit.password(true) } else { edit },
+                                        );
+                                        ui.end_row();
+                                    }
                                 });
                             ui.label(
-                                RichText::new("Deixe em branco para usar o Client ID partilhado do rclone (mostra «rclone» no login).")
+                                RichText::new("Deixe em branco para usar as credenciais partilhadas do rclone (mostra «rclone»).")
                                     .small()
                                     .color(theme::muted_color(ui.visuals().dark_mode)),
                             );
                         });
+                }
+
+                if !other_options.is_empty() {
+                    ui.add_space(4.0);
+                    egui::CollapsingHeader::new(format!(
+                        "Outras opções ({})",
+                        other_options.len()
+                    ))
+                    .default_open(false)
+                    .show(ui, |ui| {
+                        ui.label(
+                            RichText::new("Opcional — campos em branco usam os valores padrão do rclone.")
+                                .small()
+                                .color(theme::muted_color(ui.visuals().dark_mode)),
+                        );
+                        ui.add_space(2.0);
+                        egui::ScrollArea::vertical()
+                            .max_height(185.0)
+                            .auto_shrink([false, true])
+                            .show(ui, |ui| {
+                                egui::Grid::new("new-cloud-extra-grid")
+                                    .num_columns(2)
+                                    .spacing([8.0, 5.0])
+                                    .show(ui, |ui| {
+                                        for opt in &other_options {
+                                            option_label(ui, opt, 12.0, 118.0);
+                                            let value = draft
+                                                .option_values
+                                                .entry(opt.name.clone())
+                                                .or_default();
+                                            let hint = if opt.default.is_empty() {
+                                                "opcional".to_string()
+                                            } else {
+                                                format!("padrão: {}", opt.default)
+                                            };
+                                            let masked = opt.is_password
+                                                || opt.name.contains("secret");
+                                            let edit = egui::TextEdit::singleline(value)
+                                                .hint_text(hint)
+                                                .desired_width(166.0);
+                                            ui.add_enabled(
+                                                !busy,
+                                                if masked { edit.password(true) } else { edit },
+                                            );
+                                            ui.end_row();
+                                        }
+                                    });
+                            });
+                    });
                 }
 
                 let options_ready = required_options.iter().all(|opt| {
@@ -369,7 +475,7 @@ pub fn draw(ctx: &egui::Context, vm: &mut ViewModel, actions: &mut Vec<UiAction>
                 }
                 if !is_oauth && required_options.is_empty() {
                     ui.label(
-                        RichText::new("Este provedor não tem campos obrigatórios; serão usados os valores padrão do rclone. Para opções avançadas use `rclone config`.")
+                        RichText::new("Este provedor não tem campos obrigatórios; para opções avançadas use `rclone config`.")
                             .small()
                             .color(theme::muted_color(ui.visuals().dark_mode)),
                     );
@@ -404,31 +510,15 @@ pub fn draw(ctx: &egui::Context, vm: &mut ViewModel, actions: &mut Vec<UiAction>
         }
         if submit {
             let selected_provider = providers.iter().find(|p| p.id == draft.provider);
-            let mut options: Vec<(String, String)> = selected_provider
-                .map(|p| {
-                    p.options
-                        .iter()
-                        .map(|o| {
-                            (
-                                o.name.clone(),
-                                draft
-                                    .option_values
-                                    .get(&o.name)
-                                    .cloned()
-                                    .unwrap_or_else(|| o.default.clone()),
-                            )
-                        })
-                        .collect()
-                })
-                .unwrap_or_default();
-            if selected_provider.is_some_and(|p| p.oauth) {
-                let client_id = draft.client_id.trim();
-                if !client_id.is_empty() {
-                    options.push(("client_id".to_string(), client_id.to_string()));
-                }
-                let client_secret = draft.client_secret.trim();
-                if !client_secret.is_empty() {
-                    options.push(("client_secret".to_string(), client_secret.to_string()));
+            let mut options: Vec<(String, String)> = Vec::new();
+            if let Some(p) = selected_provider {
+                for o in &p.options {
+                    if let Some(value) = draft.option_values.get(&o.name) {
+                        let value = value.trim();
+                        if !value.is_empty() {
+                            options.push((o.name.clone(), value.to_string()));
+                        }
+                    }
                 }
             }
             draft.busy = true;

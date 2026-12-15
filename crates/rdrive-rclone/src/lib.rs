@@ -134,6 +134,8 @@ fn parse_providers(json: &str) -> Vec<CloudProvider> {
         required: bool,
         #[serde(rename = "IsPassword", default)]
         is_password: bool,
+        #[serde(rename = "Advanced", default)]
+        advanced: bool,
         #[serde(rename = "Default", default)]
         default: serde_json::Value,
     }
@@ -150,7 +152,10 @@ fn parse_providers(json: &str) -> Vec<CloudProvider> {
             let options = p
                 .options
                 .iter()
-                .filter(|o| o.required)
+                // Show required and common (non-advanced) options in the
+                // wizard; hide the raw OAuth token field and very advanced
+                // tuning knobs (still editable via `rclone config`).
+                .filter(|o| (o.required || !o.advanced) && o.name != "token")
                 .map(|o| {
                     let mut help = o.help.trim().to_string();
                     if help.chars().count() > 300 {
@@ -165,6 +170,7 @@ fn parse_providers(json: &str) -> Vec<CloudProvider> {
                             serde_json::Value::Null => String::new(),
                             other => other.to_string(),
                         },
+                        required: o.required,
                     }
                 })
                 .collect();
@@ -212,12 +218,14 @@ fn fallback_providers() -> Vec<CloudProvider> {
                     help: "Usuário Mega".into(),
                     is_password: false,
                     default: String::new(),
+                    required: true,
                 },
                 rdrive_core::ProviderOption {
                     name: "pass".into(),
                     help: "Password Mega".into(),
                     is_password: true,
                     default: String::new(),
+                    required: true,
                 },
             ]
         } else {
@@ -282,7 +290,7 @@ fn entry_needs_auth(
         if p.oauth {
             return entry_value(entry, "token").trim().is_empty();
         }
-        for opt in &p.options {
+        for opt in p.options.iter().filter(|o| o.required) {
             if entry_value(entry, &opt.name).trim().is_empty() {
                 return true;
             }
@@ -960,17 +968,19 @@ mod tests {
 
     const SAMPLE: &str = r#"[
         {"Name":"webdav","Description":"WebDAV","Options":[
-            {"Name":"url","Help":"URL do servidor","Required":true,"IsPassword":false,"Default":""},
-            {"Name":"vendor","Help":"","Required":false,"IsPassword":false,"Default":""}
+            {"Name":"url","Help":"URL do servidor","Required":true,"IsPassword":false,"Advanced":false,"Default":""},
+            {"Name":"vendor","Help":"","Required":false,"IsPassword":false,"Advanced":false,"Default":"other"},
+            {"Name":"bearer_token","Help":"","Required":false,"IsPassword":false,"Advanced":true,"Default":""}
         ]},
         {"Name":"drive","Description":"Google Drive","Options":[
-            {"Name":"client_id","Help":"","Required":false,"IsPassword":false,"Default":""},
-            {"Name":"token","Help":"","Required":false,"IsPassword":false,"Default":""}
+            {"Name":"client_id","Help":"","Required":false,"IsPassword":false,"Advanced":false,"Default":""},
+            {"Name":"client_secret","Help":"","Required":false,"IsPassword":false,"Advanced":false,"Default":""},
+            {"Name":"token","Help":"","Required":false,"IsPassword":false,"Advanced":true,"Default":""}
         ]},
         {"Name":"s3","Description":"Amazon S3 Compliant Storage Providers including AWS, Alibaba and many others","Options":[]},
         {"Name":"mega","Description":"Mega","Options":[
-            {"Name":"user","Help":"","Required":true,"IsPassword":false,"Default":""},
-            {"Name":"pass","Help":"","Required":true,"IsPassword":true,"Default":""}
+            {"Name":"user","Help":"","Required":true,"IsPassword":false,"Advanced":false,"Default":""},
+            {"Name":"pass","Help":"","Required":true,"IsPassword":true,"Advanced":false,"Default":""}
         ]}
     ]"#;
 
@@ -981,12 +991,16 @@ mod tests {
 
         let drive = providers.iter().find(|p| p.id == "drive").unwrap();
         assert!(drive.oauth);
-        assert!(drive.options.is_empty());
+        assert!(drive.options.iter().any(|o| o.name == "client_id" && !o.required));
+        assert!(drive.options.iter().any(|o| o.name == "client_secret" && !o.required));
+        assert!(!drive.options.iter().any(|o| o.name == "token"));
 
         let webdav = providers.iter().find(|p| p.id == "webdav").unwrap();
         assert!(!webdav.oauth);
-        assert_eq!(webdav.options.len(), 1);
-        assert_eq!(webdav.options[0].name, "url");
+        let url = webdav.options.iter().find(|o| o.name == "url").unwrap();
+        assert!(url.required);
+        assert!(webdav.options.iter().any(|o| o.name == "vendor" && !o.required));
+        assert!(!webdav.options.iter().any(|o| o.name == "bearer_token"));
 
         let mega = providers.iter().find(|p| p.id == "mega").unwrap();
         assert!(!mega.oauth);

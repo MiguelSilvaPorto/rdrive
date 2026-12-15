@@ -38,17 +38,37 @@ pub struct RemoteDrive {
 pub struct ProviderOption {
     pub name: String,
     pub help: String,
+    #[serde(default)]
     pub is_password: bool,
+    #[serde(default)]
     pub default: String,
+    #[serde(default)]
+    pub required: bool,
 }
 
 impl ProviderOption {
     pub fn label(&self) -> String {
-        let mut chars = self.name.chars();
-        match chars.next() {
-            Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
-            None => String::new(),
+        let mut words = Vec::new();
+        for raw in self.name.split('_').filter(|w| !w.is_empty()) {
+            let upper = match raw.to_ascii_lowercase().as_str() {
+                "id" => "ID".to_string(),
+                "url" => "URL".to_string(),
+                "api" => "API".to_string(),
+                "s3" => "S3".to_string(),
+                "oauth" => "OAuth".to_string(),
+                _ => {
+                    let mut chars = raw.chars();
+                    match chars.next() {
+                        Some(first) => {
+                            first.to_uppercase().collect::<String>() + chars.as_str()
+                        }
+                        None => String::new(),
+                    }
+                }
+            };
+            words.push(upper);
         }
+        words.join(" ")
     }
 }
 

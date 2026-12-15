@@ -119,8 +119,6 @@ pub struct NewCloudDraft {
     pub provider_filter: String,
     pub provider_open: bool,
     pub option_values: HashMap<String, String>,
-    pub client_id: String,
-    pub client_secret: String,
     pub busy: bool,
 }
 
