@@ -41,12 +41,16 @@ fn target_dir(root: &Path) -> PathBuf {
 }
 
 fn app_binary(root: &Path) -> PathBuf {
-    let exe = if cfg!(windows) {
-        "rdrive-app.exe"
-    } else {
-        "rdrive-app"
-    };
+    let exe = if cfg!(windows) { "Rdrive.exe" } else { "Rdrive" };
     target_dir(root).join("debug").join(exe)
+}
+
+fn runnable_file_name() -> &'static str {
+    if cfg!(windows) {
+        "Rdrive.exe"
+    } else {
+        "Rdrive"
+    }
 }
 
 fn runs_dir(root: &Path) -> PathBuf {
@@ -200,12 +204,14 @@ fn spawn_new(root: &Path, runs: &Path, current: &mut Option<Child>) -> Result<()
         return Err(format!("binário não encontrado: {}", built.display()));
     }
 
-    let file_name = if cfg!(windows) {
-        format!("rdrive-app-{}.exe", timestamp_millis())
-    } else {
-        format!("rdrive-app-{}", timestamp_millis())
-    };
-    let runnable = runs.join(&file_name);
+    // Each run lives in its own timestamped folder but always uses the same
+    // executable name (Rdrive.exe), so Task Manager shows "Rdrive" with its
+    // embedded icon while Cargo remains free to overwrite target/debug.
+    let dir_name = format!("run-{}", timestamp_millis());
+    let run_dir = runs.join(&dir_name);
+    std::fs::create_dir_all(&run_dir)
+        .map_err(|e| format!("criar {}: {e}", run_dir.display()))?;
+    let runnable = run_dir.join(runnable_file_name());
     std::fs::copy(&built, &runnable)
         .map_err(|e| format!("copiar binário para {}: {e}", runnable.display()))?;
 
@@ -224,32 +230,40 @@ fn spawn_new(root: &Path, runs: &Path, current: &mut Option<Child>) -> Result<()
     }
     *current = Some(child);
 
-    cleanup_old_runs(runs, &file_name);
+    cleanup_old_runs(runs, &dir_name);
     Ok(())
 }
 
-fn cleanup_old_runs(runs: &Path, keep: &str) {
+fn cleanup_old_runs(runs: &Path, keep_dir: &str) {
     let Ok(entries) = std::fs::read_dir(runs) else {
         return;
     };
-    let mut files: Vec<(std::time::SystemTime, PathBuf)> = entries
+    let mut dirs: Vec<(std::time::SystemTime, PathBuf)> = entries
         .flatten()
         .map(|e| e.path())
-        .filter(|p| p.is_file())
+        .filter(|p| p.is_dir())
         .filter_map(|p| {
             let name = p.file_name()?.to_string_lossy().to_string();
-            if name == keep {
+            if name == keep_dir {
                 return None;
             }
             let modified = std::fs::metadata(&p).ok()?.modified().ok()?;
             Some((modified, p))
         })
         .collect();
-    files.sort_by_key(|(t, _)| *t);
-    // Keep the 2 most recent old copies (helps if the old process still holds
-    // its exe briefly on Windows); delete the rest.
-    let cutoff = files.len().saturating_sub(2);
-    for (_, path) in files.into_iter().take(cutoff) {
-        let _ = std::fs::remove_file(&path);
+    dirs.sort_by_key(|(t, _)| *t);
+    // Keep the 2 most recent old run folders; delete older ones (best effort).
+    let cutoff = dirs.len().saturating_sub(2);
+    for (_, path) in dirs.into_iter().take(cutoff) {
+        let _ = std::fs::remove_dir_all(&path);
+    }
+    // Clean up legacy flat copies from older versions of the dev runner.
+    if let Ok(entries) = std::fs::read_dir(runs) {
+        for entry in entries.flatten() {
+            let p = entry.path();
+            if p.is_file() {
+                let _ = std::fs::remove_file(p);
+            }
+        }
     }
 }

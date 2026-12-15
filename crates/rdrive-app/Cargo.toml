@@ -4,8 +4,11 @@ version.workspace = true
 edition.workspace = true
 
 [[bin]]
-name = "rdrive-app"
+name = "Rdrive"
 path = "src/main.rs"
+
+[build-dependencies]
+winresource = "0.1"
 
 [dependencies]
 rdrive-core.workspace = true
