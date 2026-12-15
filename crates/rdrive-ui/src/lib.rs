@@ -265,6 +265,7 @@ fn draw_toasts(ctx: &egui::Context, vm: &ViewModel) {
         .order(egui::Order::Foreground)
         .show(ctx, |ui| {
             let dark = ui.visuals().dark_mode;
+            ui.set_max_width(420.0);
             for toast in &vm.toasts {
                 let color = match toast.kind {
                     ToastKind::Info => theme::accent(),
@@ -272,7 +273,7 @@ fn draw_toasts(ctx: &egui::Context, vm: &ViewModel) {
                     ToastKind::Error => theme::danger_color(dark),
                 };
                 egui::Frame::popup(ui.style()).show(ui, |ui| {
-                    ui.set_max_width(420.0);
+                    ui.set_max_width(400.0);
                     ui.horizontal(|ui| {
                         let icon = match toast.kind {
                             ToastKind::Info => ph::INFO,
@@ -280,9 +281,12 @@ fn draw_toasts(ctx: &egui::Context, vm: &ViewModel) {
                             ToastKind::Error => ph::WARNING,
                         };
                         ui.label(RichText::new(icon).color(color).size(15.0));
-                        ui.label(RichText::new(&toast.message).color(color));
+                        ui.add(
+                            egui::Label::new(RichText::new(&toast.message).color(color)).wrap(),
+                        );
                     });
                 });
+                ui.add_space(4.0);
             }
         });
 }

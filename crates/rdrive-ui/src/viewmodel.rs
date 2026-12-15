@@ -200,6 +200,8 @@ pub struct ViewModel {
     pub installing_rclone: bool,
     pub vfs_scanning: bool,
     pub tray_speed_note: bool,
+    /// Remote currently going through an interactive OAuth (re)login.
+    pub auth_busy: Option<String>,
 
     /// Actions created as a reaction to backend events (e.g. reload explorer
     /// after a mutation). The app layer drains and forwards them.
@@ -235,6 +237,7 @@ impl ViewModel {
             installing_rclone: false,
             vfs_scanning: false,
             tray_speed_note: true,
+            auth_busy: None,
             pending_actions: Vec::new(),
             counter: 0,
         }
@@ -331,6 +334,7 @@ impl ViewModel {
             }
             BackendEvent::Remotes(list) => {
                 self.remotes = list;
+                self.auth_busy = None;
                 if self.transfer_form.remote.is_empty() {
                     if let Some(first) = self.remotes.first() {
                         self.transfer_form.remote = first.name.clone();

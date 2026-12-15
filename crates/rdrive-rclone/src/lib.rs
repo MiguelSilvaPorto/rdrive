@@ -10,6 +10,7 @@ use rdrive_core::{
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
+use sysinfo::{ProcessesToUpdate, System};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
 use tokio::process::Command;
 
@@ -358,6 +359,104 @@ pub async fn needs_auth(remote: &str) -> bool {
     entry_needs_auth(kind, Some(entry), meta)
 }
 
+/// Local port used by rclone's OAuth callback webserver.
+const OAUTH_CALLBACK_PORT: u16 = 53682;
+
+fn oauth_port_in_use() -> bool {
+    std::net::TcpListener::bind(("127.0.0.1", OAUTH_CALLBACK_PORT)).is_err()
+}
+
+/// Kills orphaned `rclone config create/reconnect/authorize` processes left
+/// behind by a previous login attempt (e.g. app closed or hot-swapped while
+/// the browser login was open). Such orphans keep listening on port 53682 and
+/// make every new login fail with "address already in use".
+pub async fn cleanup_stale_auth_attempts() {
+    let mut sys = System::new_all();
+    sys.refresh_processes(ProcessesToUpdate::All, true);
+    let my_pid = std::process::id();
+    let mut killed = false;
+    for (pid, process) in sys.processes() {
+        if pid.as_u32() == my_pid {
+            continue;
+        }
+        let name = process.name().to_string_lossy().to_lowercase();
+        if !name.contains("rclone") {
+            continue;
+        }
+        let cmdline = process
+            .cmd()
+            .iter()
+            .map(|a| a.to_string_lossy().to_lowercase())
+            .collect::<Vec<_>>()
+            .join(" ");
+        let is_auth = cmdline.contains("config")
+            && (cmdline.contains("create")
+                || cmdline.contains("reconnect")
+                || cmdline.contains("authorize"));
+        if is_auth {
+            if process.kill() {
+                killed = true;
+            }
+        }
+    }
+    if killed {
+        // Give the OS a moment to release the listening socket.
+        for _ in 0..20 {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            if !oauth_port_in_use() {
+                break;
+            }
+        }
+    }
+}
+
+fn compact_rclone_error(stderr: &[u8], stdout: &[u8]) -> String {
+    let err = String::from_utf8_lossy(stderr);
+    let out = String::from_utf8_lossy(stdout);
+    let text = if !err.trim().is_empty() {
+        err.to_string()
+    } else {
+        out.to_string()
+    };
+    let lower = text.to_lowercase();
+    if lower.contains(&OAUTH_CALLBACK_PORT.to_string())
+        && (lower.contains("already in use")
+            || lower.contains("apenas uma utiliza")
+            || lower.contains("bind"))
+    {
+        return format!(
+            "A porta local {OAUTH_CALLBACK_PORT} já está a ser usada por outra autenticação do rclone. Tente novamente."
+        );
+    }
+    let lines: Vec<&str> = text
+        .lines()
+        .map(|l| l.trim())
+        .filter(|l| !l.is_empty())
+        .take(3)
+        .collect();
+    let joined = lines.join(" ");
+    if joined.is_empty() {
+        "rclone terminou com erro.".to_string()
+    } else if joined.chars().count() > 400 {
+        joined.chars().take(399).collect::<String>() + "…"
+    } else {
+        joined
+    }
+}
+
+/// Ensures the local OAuth callback port is free before starting a new login.
+async fn prepare_oauth_port() -> Result<(), String> {
+    if oauth_port_in_use() {
+        cleanup_stale_auth_attempts().await;
+    }
+    if oauth_port_in_use() {
+        return Err(format!(
+            "A porta local {OAUTH_CALLBACK_PORT} está ocupada por outro programa. Feche-o (ou outra autenticação rclone) e tente novamente."
+        ));
+    }
+    Ok(())
+}
+
 /// Re-runs rclone's OAuth flow for an existing remote whose login was never
 /// completed (or whose token expired).
 pub async fn reconnect_remote(remote: &str) -> Result<String, String> {
@@ -365,6 +464,7 @@ pub async fn reconnect_remote(remote: &str) -> Result<String, String> {
     if remote_trimmed.is_empty() {
         return Err("Remote inválido.".to_string());
     }
+    prepare_oauth_port().await?;
     let target = format!("{remote_trimmed}:");
     let child = command()
         .arg("config")
@@ -389,13 +489,7 @@ pub async fn reconnect_remote(remote: &str) -> Result<String, String> {
         };
 
     if !output.status.success() {
-        let err = String::from_utf8_lossy(&output.stderr);
-        let out = String::from_utf8_lossy(&output.stdout);
-        let msg = if !err.trim().is_empty() {
-            err.trim().to_string()
-        } else {
-            out.trim().to_string()
-        };
+        let msg = compact_rclone_error(&output.stderr, &output.stdout);
         return Err(format!(
             "Falha ao autenticar '{remote_trimmed}': {msg}"
         ));
@@ -450,6 +544,9 @@ pub async fn create_remote(
     let providers = list_providers().await;
     let meta = providers.iter().find(|p| p.id == provider);
     let is_oauth = meta.is_some_and(|p| p.oauth);
+    if is_oauth {
+        prepare_oauth_port().await?;
+    }
     let mut cmd = command();
     cmd.arg("config")
         .arg("create")
@@ -491,13 +588,7 @@ pub async fn create_remote(
 
     if !output.status.success() {
         cleanup_partial().await;
-        let err = String::from_utf8_lossy(&output.stderr);
-        let out = String::from_utf8_lossy(&output.stdout);
-        let detail = if !err.trim().is_empty() {
-            err.trim().to_string()
-        } else {
-            out.trim().to_string()
-        };
+        let detail = compact_rclone_error(&output.stderr, &output.stdout);
         return Err(if is_oauth {
             format!("Login não concluído para '{name}': {detail}")
         } else {

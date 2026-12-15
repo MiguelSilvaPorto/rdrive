@@ -21,6 +21,9 @@ pub struct Backend {
     pub explorer: Arc<Explorer>,
     pub transfers: Arc<TransferManager>,
     pub tx: UnboundedSender<BackendEvent>,
+    /// Only one interactive OAuth flow can run at a time (rclone's callback
+    /// webserver listens on a fixed local port).
+    pub auth_lock: tokio::sync::Mutex<()>,
 }
 
 impl Backend {
@@ -117,6 +120,7 @@ pub fn spawn_backend(
         explorer,
         transfers,
         tx,
+        auth_lock: tokio::sync::Mutex::new(()),
     });
 
     // Initial refresh + periodic self-healing of `keep_mounted` remotes.
@@ -183,6 +187,16 @@ async fn handle_action(backend: Arc<Backend>, action: UiAction) {
             provider,
             options,
         } => {
+            let _auth_guard = match backend.auth_lock.try_lock() {
+                Ok(guard) => guard,
+                Err(_) => {
+                    backend.send_error(
+                        "Já existe uma autenticação em andamento. Conclua-a ou aguarde antes de iniciar outra.",
+                    );
+                    backend.refresh_remotes().await;
+                    return;
+                }
+            };
             let is_oauth = rdrive_rclone::list_providers()
                 .await
                 .iter()
@@ -208,6 +222,16 @@ async fn handle_action(backend: Arc<Backend>, action: UiAction) {
             }
         }
         UiAction::ReconnectRemote { remote } => {
+            let _auth_guard = match backend.auth_lock.try_lock() {
+                Ok(guard) => guard,
+                Err(_) => {
+                    backend.send_error(
+                        "Já existe uma autenticação em andamento. Conclua-a ou aguarde antes de iniciar outra.",
+                    );
+                    backend.refresh_remotes().await;
+                    return;
+                }
+            };
             backend.toast(
                 ToastKind::Info,
                 format!("A abrir autorização para '{remote}' no navegador..."),

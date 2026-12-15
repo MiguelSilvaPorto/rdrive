@@ -200,6 +200,7 @@ fn draw_remote_card(
         .providers
         .iter()
         .any(|p| p.id == remote.r#type && p.oauth);
+    let auth_busy = vm.auth_busy.as_deref() == Some(remote.name.as_str());
     card(ui, |ui| {
         ui.set_width(ui.available_width());
 
@@ -370,17 +371,26 @@ fn draw_remote_card(
 
         ui.horizontal_wrapped(|ui| {
             if remote.needs_auth {
-                if remote_is_oauth
-                    && button(
+                if remote_is_oauth {
+                    if auth_busy {
+                        ui.spinner();
+                        ui.label(
+                            RichText::new("A autenticar no navegador...")
+                                .small()
+                                .color(theme::muted_color(dark)),
+                        );
+                    } else if button(
                         ui,
                         format!("{}  Reautenticar", ph::ARROW_CLOCKWISE),
                         BtnKind::Primary,
                     )
                     .clicked()
-                {
-                    actions.push(UiAction::ReconnectRemote {
-                        remote: remote.name.clone(),
-                    });
+                    {
+                        vm.auth_busy = Some(remote.name.clone());
+                        actions.push(UiAction::ReconnectRemote {
+                            remote: remote.name.clone(),
+                        });
+                    }
                 }
             } else if remote.is_mounted {
                 if button(

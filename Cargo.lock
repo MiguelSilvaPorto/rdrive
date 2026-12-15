@@ -3409,6 +3409,7 @@ dependencies = [
  "rdrive-core",
  "serde",
  "serde_json",
+ "sysinfo",
  "tokio",
 ]
 
