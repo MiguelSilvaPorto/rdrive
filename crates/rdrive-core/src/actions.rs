@@ -26,6 +26,7 @@ pub enum UiAction {
     ReconnectRemote {
         remote: String,
     },
+    CancelAuth,
     MountRemote {
         remote: String,
         settings: MountSettings,

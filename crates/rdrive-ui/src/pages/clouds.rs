@@ -384,6 +384,9 @@ fn draw_remote_card(
                                 .small()
                                 .color(theme::muted_color(dark)),
                         );
+                        if button(ui, "Cancelar", BtnKind::Ghost).clicked() {
+                            actions.push(UiAction::CancelAuth);
+                        }
                     } else if button(
                         ui,
                         format!("{}  Reautenticar", ph::ARROW_CLOCKWISE),

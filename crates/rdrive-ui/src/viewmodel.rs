@@ -355,12 +355,14 @@ impl ViewModel {
             }
             BackendEvent::Toast { kind, message } => {
                 if self.new_cloud.as_ref().is_some_and(|n| n.busy) {
-                    if kind == ToastKind::Error {
-                        if let Some(n) = self.new_cloud.as_mut() {
-                            n.busy = false;
+                    match kind {
+                        ToastKind::Success => self.new_cloud = None,
+                        ToastKind::Error => {
+                            if let Some(n) = self.new_cloud.as_mut() {
+                                n.busy = false;
+                            }
                         }
-                    } else {
-                        self.new_cloud = None;
+                        ToastKind::Info => {}
                     }
                 }
                 if self.installing_rclone && kind != ToastKind::Error {

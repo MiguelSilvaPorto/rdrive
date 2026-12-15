@@ -504,7 +504,7 @@ pub fn draw(ctx: &egui::Context, vm: &mut ViewModel, actions: &mut Vec<UiAction>
                     {
                         submit = true;
                     }
-                    if button_enabled(ui, "Cancelar", BtnKind::Secondary, !busy).clicked() {
+                    if button(ui, "Cancelar", BtnKind::Secondary).clicked() {
                         open = false;
                     }
                 });
@@ -532,6 +532,12 @@ pub fn draw(ctx: &egui::Context, vm: &mut ViewModel, actions: &mut Vec<UiAction>
                 options,
             });
         } else if !open {
+            // Closing the modal (X or Cancelar) while waiting for the browser
+            // cancels the ongoing rclone login instead of leaving it running.
+            if draft.busy {
+                draft.busy = false;
+                actions.push(UiAction::CancelAuth);
+            }
             close_new_cloud = true;
         }
     }

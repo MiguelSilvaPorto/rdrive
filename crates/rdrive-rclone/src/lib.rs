@@ -9,8 +9,69 @@ use rdrive_core::{
 };
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
-use sysinfo::{ProcessesToUpdate, System};
+use sysinfo::{Pid, ProcessesToUpdate, System};
+
+pub const AUTH_CANCELLED: &str = "Autenticação cancelada.";
+
+struct ActiveAuth {
+    pid: u32,
+    cancelled: Arc<AtomicBool>,
+}
+
+fn active_auth_slot() -> &'static Mutex<Option<ActiveAuth>> {
+    static SLOT: OnceLock<Mutex<Option<ActiveAuth>>> = OnceLock::new();
+    SLOT.get_or_init(|| Mutex::new(None))
+}
+
+fn register_active_auth(pid: u32) -> Arc<AtomicBool> {
+    let flag = Arc::new(AtomicBool::new(false));
+    *active_auth_slot().lock().unwrap() = Some(ActiveAuth {
+        pid,
+        cancelled: flag.clone(),
+    });
+    flag
+}
+
+fn clear_active_auth(flag: &Arc<AtomicBool>) {
+    let mut slot = active_auth_slot().lock().unwrap();
+    if slot
+        .as_ref()
+        .is_some_and(|a| Arc::ptr_eq(&a.cancelled, flag))
+    {
+        *slot = None;
+    }
+}
+
+fn kill_process(pid: u32) {
+    if pid == 0 {
+        return;
+    }
+    let mut sys = System::new();
+    sys.refresh_processes(ProcessesToUpdate::Some(&[Pid::from_u32(pid)]), true);
+    if let Some(process) = sys.process(Pid::from_u32(pid)) {
+        process.kill();
+    }
+}
+
+/// Cancels the authentication flow started by this app instance (kills the
+/// rclone child and marks it cancelled so its task exits quietly).
+pub fn cancel_active_auth() -> bool {
+    let target = active_auth_slot()
+        .lock()
+        .unwrap()
+        .as_ref()
+        .map(|a| (a.pid, Arc::clone(&a.cancelled)));
+    if let Some((pid, flag)) = target {
+        flag.store(true, Ordering::SeqCst);
+        kill_process(pid);
+        true
+    } else {
+        false
+    }
+}
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
 use tokio::process::Command;
 
@@ -378,7 +439,8 @@ fn oauth_port_in_use() -> bool {
 /// behind by a previous login attempt (e.g. app closed or hot-swapped while
 /// the browser login was open). Such orphans keep listening on port 53682 and
 /// make every new login fail with "address already in use".
-pub async fn cleanup_stale_auth_attempts() {
+/// Returns true if at least one process was killed.
+pub async fn cleanup_stale_auth_attempts() -> bool {
     let mut sys = System::new_all();
     sys.refresh_processes(ProcessesToUpdate::All, true);
     let my_pid = std::process::id();
@@ -416,6 +478,7 @@ pub async fn cleanup_stale_auth_attempts() {
             }
         }
     }
+    killed
 }
 
 fn compact_rclone_error(stderr: &[u8], stdout: &[u8]) -> String {
@@ -489,18 +552,26 @@ pub async fn reconnect_remote(remote: &str) -> Result<String, String> {
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|e| format!("Falha ao iniciar rclone config reconnect: {e}"))?;
+    let cancelled = register_active_auth(child.id().unwrap_or(0));
 
     let output =
         match tokio::time::timeout(Duration::from_secs(180), child.wait_with_output()).await {
-            Ok(res) => res.map_err(|e| format!("Erro ao aguardar autorização: {e}"))?,
+            Ok(res) => {
+                clear_active_auth(&cancelled);
+                res.map_err(|e| format!("Erro ao aguardar autorização: {e}"))?
+            }
             Err(_) => {
+                clear_active_auth(&cancelled);
                 return Err(
                     "Tempo esgotado aguardando autorização no navegador. Tente novamente."
                         .to_string(),
-                )
+                );
             }
         };
 
+    if cancelled.load(Ordering::SeqCst) {
+        return Err(AUTH_CANCELLED.to_string());
+    }
     if !output.status.success() {
         let msg = compact_rclone_error(&output.stderr, &output.stdout);
         return Err(format!(
@@ -582,16 +653,28 @@ pub async fn create_remote(
             return Err(format!("Falha ao iniciar rclone config create: {e}"));
         }
     };
+    let cancelled = register_active_auth(child.id().unwrap_or(0));
 
     let output = match tokio::time::timeout(Duration::from_secs(180), child.wait_with_output()).await
     {
-        Ok(Ok(res)) => res,
+        Ok(Ok(res)) => {
+            clear_active_auth(&cancelled);
+            res
+        }
         Ok(Err(e)) => {
+            clear_active_auth(&cancelled);
             cleanup_partial().await;
+            if cancelled.load(Ordering::SeqCst) {
+                return Err(AUTH_CANCELLED.to_string());
+            }
             return Err(format!("Erro ao aguardar autorização: {e}"));
         }
         Err(_) => {
+            clear_active_auth(&cancelled);
             cleanup_partial().await;
+            if cancelled.load(Ordering::SeqCst) {
+                return Err(AUTH_CANCELLED.to_string());
+            }
             return Err(
                 "Tempo esgotado aguardando autorização no navegador. O login não foi concluído e a nuvem não foi adicionada."
                     .to_string(),
@@ -599,6 +682,10 @@ pub async fn create_remote(
         }
     };
 
+    if cancelled.load(Ordering::SeqCst) {
+        cleanup_partial().await;
+        return Err(AUTH_CANCELLED.to_string());
+    }
     if !output.status.success() {
         cleanup_partial().await;
         let detail = compact_rclone_error(&output.stderr, &output.stdout);

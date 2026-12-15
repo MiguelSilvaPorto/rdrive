@@ -182,21 +182,25 @@ async fn handle_action(backend: Arc<Backend>, action: UiAction) {
             let _ = backend.tx.send(BackendEvent::Providers(providers));
         }
         UiAction::RefreshAll => backend.refresh_all().await,
+        UiAction::CancelAuth => {
+            let cancelled = rdrive_rclone::cancel_active_auth();
+            let killed = rdrive_rclone::cleanup_stale_auth_attempts().await;
+            if cancelled || killed {
+                backend.toast(ToastKind::Info, rdrive_rclone::AUTH_CANCELLED);
+            }
+            backend.refresh_remotes().await;
+        }
         UiAction::CreateRemote {
             name,
             provider,
             options,
         } => {
-            let _auth_guard = match backend.auth_lock.try_lock() {
-                Ok(guard) => guard,
-                Err(_) => {
-                    backend.send_error(
-                        "Já existe uma autenticação em andamento. Conclua-a ou aguarde antes de iniciar outra.",
-                    );
-                    backend.refresh_remotes().await;
-                    return;
-                }
-            };
+            // Starting a new login implicitly cancels any previous/stale
+            // attempt (e.g. browser tab closed without finishing) so it never
+            // blocks with "authentication already in progress".
+            rdrive_rclone::cancel_active_auth();
+            let _ = rdrive_rclone::cleanup_stale_auth_attempts().await;
+            let _auth_guard = backend.auth_lock.lock().await;
             let is_oauth = rdrive_rclone::list_providers()
                 .await
                 .iter()
@@ -213,6 +217,10 @@ async fn handle_action(backend: Arc<Backend>, action: UiAction) {
                     backend.toast(ToastKind::Success, msg);
                     backend.refresh_remotes().await;
                 }
+                Err(e) if e == rdrive_rclone::AUTH_CANCELLED => {
+                    backend.toast(ToastKind::Info, e);
+                    backend.refresh_remotes().await;
+                }
                 Err(e) => {
                     backend.send_error(e);
                     // A failed/cancelled OAuth may have left (or just cleaned
@@ -222,16 +230,9 @@ async fn handle_action(backend: Arc<Backend>, action: UiAction) {
             }
         }
         UiAction::ReconnectRemote { remote } => {
-            let _auth_guard = match backend.auth_lock.try_lock() {
-                Ok(guard) => guard,
-                Err(_) => {
-                    backend.send_error(
-                        "Já existe uma autenticação em andamento. Conclua-a ou aguarde antes de iniciar outra.",
-                    );
-                    backend.refresh_remotes().await;
-                    return;
-                }
-            };
+            rdrive_rclone::cancel_active_auth();
+            let _ = rdrive_rclone::cleanup_stale_auth_attempts().await;
+            let _auth_guard = backend.auth_lock.lock().await;
             backend.toast(
                 ToastKind::Info,
                 format!("A abrir autorização para '{remote}' no navegador..."),
@@ -239,6 +240,10 @@ async fn handle_action(backend: Arc<Backend>, action: UiAction) {
             match rdrive_rclone::reconnect_remote(&remote).await {
                 Ok(msg) => {
                     backend.toast(ToastKind::Success, msg);
+                    backend.refresh_remotes().await;
+                }
+                Err(e) if e == rdrive_rclone::AUTH_CANCELLED => {
+                    backend.toast(ToastKind::Info, e);
                     backend.refresh_remotes().await;
                 }
                 Err(e) => {
