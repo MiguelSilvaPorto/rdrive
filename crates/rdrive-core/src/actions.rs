@@ -54,7 +54,6 @@ pub enum UiAction {
         force: bool,
     },
     InstallRclone,
-    InstallTeraBoxRclone,
     LoadExplorer {
         request_id: String,
         remote: String,

@@ -402,7 +402,6 @@ pub fn draw(ctx: &egui::Context, vm: &mut ViewModel, actions: &mut Vec<UiAction>
     // ------------------------------------------------------------------
     let providers = vm.providers.clone();
     let mut close_new_cloud = false;
-    let mut start_install_terabox = false;
     if let Some(draft) = vm.new_cloud.as_mut() {
         let mut open = true;
         let mut open_win = true;
@@ -437,11 +436,6 @@ pub fn draw(ctx: &egui::Context, vm: &mut ViewModel, actions: &mut Vec<UiAction>
                     .collect();
                 let portal_hint = provider_portal_hint(&draft.provider);
                 let provider_available = selected.as_ref().map(|p| p.available).unwrap_or(true);
-                let provider_label_text = selected
-                    .as_ref()
-                    .map(|p| p.label.clone())
-                    .unwrap_or_else(|| draft.provider.clone());
-                let installing_terabox = vm.installing_terabox;
                 let busy = draft.busy;
 
                 ui.label(if is_oauth {
@@ -453,32 +447,14 @@ pub fn draw(ctx: &egui::Context, vm: &mut ViewModel, actions: &mut Vec<UiAction>
                 if !provider_available {
                     ui.add_space(4.0);
                     ui.label(
-                        RichText::new(format!(
-                            "{} requer suporte adicional no rclone (backend TeraBox). O Rdrive compila o rclone a partir do código vendorizado com o Go local (Go 1.26+); na primeira vez pode demorar alguns minutos."
-                            , provider_label_text
-                        ))
-                        .small()
-                        .color(theme::warn_color(ui.visuals().dark_mode)),
+                        RichText::new("Este provedor requer suporte adicional.")
+                            .small()
+                            .color(theme::warn_color(ui.visuals().dark_mode)),
                     );
-                    ui.add_space(2.0);
-                    if installing_terabox {
-                        ui.horizontal(|ui| {
-                            ui.spinner();
-                            ui.label("A compilar suporte TeraBox (código vendorizado)...");
-                        });
-                    } else if button(
-                        ui,
-                        format!("{}  Compilar suporte TeraBox", ph::CLOUD_ARROW_DOWN),
-                        BtnKind::Primary,
-                    )
-                    .clicked()
-                    {
-                        start_install_terabox = true;
-                    }
                 } else if draft.provider == "terabox" {
                     ui.add_space(3.0);
                     ui.label(
-                        RichText::new("TeraBox: inicia sessão em terabox.com no browser e usa a extensão em extensions/terabox-cookie (Carregar sem compactação) para copiar o cookie. Cola aqui o cookie completo ou apenas o valor ndus.")
+                        RichText::new("TeraBox (Rust): inicia sessão em terabox.com no browser e usa a extensão em extensions/terabox-cookie (Carregar sem compactação) para copiar o cookie. O Rdrive fala diretamente com o TeraBox e expõe-no ao rclone por WebDAV local. Cola aqui o cookie completo ou apenas o valor ndus.")
                             .small()
                             .color(theme::muted_color(ui.visuals().dark_mode)),
                     );
@@ -759,10 +735,6 @@ pub fn draw(ctx: &egui::Context, vm: &mut ViewModel, actions: &mut Vec<UiAction>
             }
             close_new_cloud = true;
         }
-    }
-    if start_install_terabox {
-        vm.installing_terabox = true;
-        actions.push(UiAction::InstallTeraBoxRclone);
     }
     if close_new_cloud {
         vm.new_cloud = None;

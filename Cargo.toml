@@ -20,6 +20,7 @@ rdrive-mount = { path = "crates/rdrive-mount" }
 rdrive-transfers = { path = "crates/rdrive-transfers" }
 rdrive-explorer = { path = "crates/rdrive-explorer" }
 rdrive-platform = { path = "crates/rdrive-platform" }
+rdrive-terabox = { path = "crates/rdrive-terabox" }
 rdrive-ui = { path = "crates/rdrive-ui" }
 
 serde = { version = "1", features = ["derive"] }
@@ -42,6 +43,13 @@ notify-rust = "4"
 auto-launch = "0.5"
 notify = "6"
 rfd = "0.18"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "stream", "multipart"] }
+axum = "0.8"
+bytes = "1"
+futures-util = "0.3"
+md5 = "0.7"
+base64 = "0.22"
+percent-encoding = "2"
 
 # Faster incremental builds for debug binaries while keeping dependencies optimized
 # enough for a smooth egui UI.

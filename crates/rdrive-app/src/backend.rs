@@ -10,6 +10,7 @@ use rdrive_core::{
 use rdrive_explorer::{Explorer, ExplorerRequest};
 use rdrive_mount::MountManager;
 use rdrive_transfers::TransferManager;
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
@@ -24,6 +25,8 @@ pub struct Backend {
     /// Only one interactive OAuth flow can run at a time (rclone's callback
     /// webserver listens on a fixed local port).
     pub auth_lock: tokio::sync::Mutex<()>,
+    /// Local WebDAV bridge exposing TeraBox remotes to the official rclone.
+    terabox_bridge: tokio::sync::Mutex<Option<rdrive_terabox::BridgeHandle>>,
 }
 
 impl Backend {
@@ -58,6 +61,55 @@ impl Backend {
     async fn refresh_environment(&self) {
         let env = rdrive_platform::check_system_environment().await;
         let _ = self.tx.send(BackendEvent::Environment(env));
+    }
+
+    /// Starts/updates the local Rust WebDAV bridge for TeraBox remotes and
+    /// rewrites the merged rclone config used by data commands.
+    async fn sync_terabox_bridge(&self) -> Result<(), String> {
+        let remotes = rdrive_rclone::terabox_remotes().await;
+        let mut configs = HashMap::new();
+        for remote in &remotes {
+            configs.insert(
+                remote.name.clone(),
+                rdrive_terabox::TeraBoxConfig {
+                    cookie: remote.cookie.clone(),
+                    domain: remote.domain.clone(),
+                    delete_permanently: remote.delete_permanently,
+                    upload_threads: remote.upload_threads,
+                    user_agent: remote.user_agent.clone(),
+                },
+            );
+        }
+        let mut guard = self.terabox_bridge.lock().await;
+        if configs.is_empty() {
+            if let Some(handle) = guard.take() {
+                handle.abort();
+            }
+            rdrive_rclone::set_active_config(None);
+            return Ok(());
+        }
+        if let Some(handle) = guard.as_ref() {
+            handle.update_accounts(configs).await?;
+        } else {
+            let handle = rdrive_terabox::BridgeHandle::start(configs).await?;
+            *guard = Some(handle);
+        }
+        let handle = guard
+            .as_ref()
+            .ok_or_else(|| "Bridge TeraBox não iniciada.".to_string())?;
+        let mut endpoints = HashMap::new();
+        for remote in &remotes {
+            endpoints.insert(remote.name.clone(), handle.endpoint_for(&remote.name));
+        }
+        let path = rdrive_rclone::write_bridge_config(&endpoints).await?;
+        rdrive_rclone::set_active_config(Some(path));
+        Ok(())
+    }
+
+    async fn sync_terabox_bridge_or_error(&self) {
+        if let Err(e) = self.sync_terabox_bridge().await {
+            self.send_error(format!("Bridge TeraBox: {e}"));
+        }
     }
 
     async fn refresh_remotes(&self) {
@@ -119,6 +171,7 @@ impl Backend {
     }
 
     pub async fn refresh_all(self: &Arc<Self>) {
+        self.sync_terabox_bridge_or_error().await;
         self.refresh_environment().await;
         let providers = rdrive_rclone::list_providers().await;
         let _ = self.tx.send(BackendEvent::Providers(providers));
@@ -146,6 +199,7 @@ pub fn spawn_backend(
         transfers,
         tx: tx.clone(),
         auth_lock: tokio::sync::Mutex::new(()),
+        terabox_bridge: tokio::sync::Mutex::new(None),
     });
 
     // While any remote is mounted, rescan rclone's VFS cache directory every
@@ -278,6 +332,7 @@ async fn handle_action(backend: Arc<Backend>, action: UiAction) {
             match rdrive_rclone::create_remote(name.clone(), provider, options).await {
                 Ok(msg) => {
                     backend.toast(ToastKind::Success, msg);
+                    backend.sync_terabox_bridge_or_error().await;
                     backend.refresh_remotes().await;
                 }
                 Err(e) if e == rdrive_rclone::AUTH_CANCELLED => {
@@ -320,6 +375,7 @@ async fn handle_action(backend: Arc<Backend>, action: UiAction) {
                 Ok(msg) => {
                     let mounted = backend.mounts.mount_point(&remote).is_some();
                     backend.cache.invalidate_remote(&remote);
+                    backend.sync_terabox_bridge_or_error().await;
                     let message = if mounted {
                         format!("{msg} Desmonte e volte a montar para aplicar a nova sessão.")
                     } else {
@@ -339,6 +395,7 @@ async fn handle_action(backend: Arc<Backend>, action: UiAction) {
             match rdrive_rclone::delete_remote(remote.clone()).await {
                 Ok(msg) => {
                     backend.cache.invalidate_remote(&remote);
+                    backend.sync_terabox_bridge_or_error().await;
                     backend.toast(ToastKind::Success, msg);
                     backend.refresh_remotes().await;
                     let _ = backend
@@ -471,22 +528,6 @@ async fn handle_action(backend: Arc<Backend>, action: UiAction) {
             }
             Err(e) => backend.send_error(e),
         },
-        UiAction::InstallTeraBoxRclone => {
-            backend.toast(
-                ToastKind::Info,
-                "A compilar suporte TeraBox a partir do código vendorizado (pode demorar alguns minutos na primeira vez)...",
-            );
-            match rdrive_platform::install_terabox_rclone().await {
-                Ok(msg) => {
-                    backend.toast(ToastKind::Success, msg);
-                    backend.refresh_environment().await;
-                    let providers = rdrive_rclone::list_providers().await;
-                    let _ = backend.tx.send(BackendEvent::Providers(providers));
-                    backend.refresh_remotes().await;
-                }
-                Err(e) => backend.send_error(e),
-            }
-        }
         UiAction::LoadExplorer {
             request_id,
             remote,

@@ -219,7 +219,6 @@ pub struct ViewModel {
     pub transfer_form: TransferForm,
 
     pub installing_rclone: bool,
-    pub installing_terabox: bool,
     pub vfs_scanning: bool,
     pub tray_speed_note: bool,
     /// Remote currently going through an interactive OAuth (re)login.
@@ -259,7 +258,6 @@ impl ViewModel {
             confirm_empty_trash: None,
             transfer_form: TransferForm::default(),
             installing_rclone: false,
-            installing_terabox: false,
             vfs_scanning: false,
             tray_speed_note: true,
             auth_busy: None,
@@ -403,9 +401,6 @@ impl ViewModel {
                 }
             }
             BackendEvent::Providers(list) => {
-                if list.iter().any(|p| p.id == "terabox" && p.available) {
-                    self.installing_terabox = false;
-                }
                 if let Some(new_cloud) = &mut self.new_cloud {
                     if new_cloud.provider.is_empty()
                         || !list.iter().any(|p| p.id == new_cloud.provider)
@@ -432,7 +427,6 @@ impl ViewModel {
                 }
                 if kind != ToastKind::Info {
                     self.installing_rclone = false;
-                    self.installing_terabox = false;
                 }
                 self.toast(kind, message);
             }

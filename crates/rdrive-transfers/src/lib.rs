@@ -146,23 +146,25 @@ impl TransferManager {
         }
         self.emit(BackendEvent::TransferUpdate(job));
 
-        let mut child = Command::new(rdrive_rclone::rclone_bin())
-        .arg("copy")
-        .arg(&source)
-        .arg(&dest)
-        .arg("--progress")
-        .arg("--stats")
-        .arg("1s")
-        .arg("--stats-one-line")
-        .arg("--partial-suffix")
-        .arg(".rdrive-partial")
-        .arg("--transfers")
-        .arg("4")
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|e| format!("Falha ao iniciar rclone copy: {e}"))?;
+        let mut cmd = Command::new(rdrive_rclone::rclone_bin());
+        rdrive_rclone::apply_config(&mut cmd);
+        let mut child = cmd
+            .arg("copy")
+            .arg(&source)
+            .arg(&dest)
+            .arg("--progress")
+            .arg("--stats")
+            .arg("1s")
+            .arg("--stats-one-line")
+            .arg("--partial-suffix")
+            .arg(".rdrive-partial")
+            .arg("--transfers")
+            .arg("4")
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|e| format!("Falha ao iniciar rclone copy: {e}"))?;
 
         let pid = child.id().ok_or("Não foi possível obter o PID do processo")?;
         self.pids.lock().unwrap().insert(id.clone(), pid);

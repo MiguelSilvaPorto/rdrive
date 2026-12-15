@@ -202,6 +202,7 @@ impl MountManager {
 
         let mut cmd = Command::new(rdrive_rclone::rclone_bin());
         cmd.kill_on_drop(false);
+        rdrive_rclone::apply_config(&mut cmd);
         cmd.args(build_mount_args(
             remote, &mount_dir, settings, vfs,
         ));

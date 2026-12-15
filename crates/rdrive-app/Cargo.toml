@@ -19,6 +19,7 @@ rdrive-mount.workspace = true
 rdrive-transfers.workspace = true
 rdrive-explorer.workspace = true
 rdrive-platform.workspace = true
+rdrive-terabox.workspace = true
 rdrive-ui.workspace = true
 eframe.workspace = true
 image = { version = "0.25", default-features = false, features = ["png"] }

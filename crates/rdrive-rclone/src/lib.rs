@@ -7,10 +7,11 @@ use rdrive_core::{
     CloudCategory, CloudEntry, CloudProvider, FilePreview, RemoteAbout, RemoteDrive,
     SharedDriveEntry,
 };
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock, RwLock};
 use std::time::Duration;
 use sysinfo::{Pid, ProcessesToUpdate, System};
 use tokio::process::Child;
@@ -104,15 +105,67 @@ pub fn rclone_bin() -> String {
     "rclone".to_string()
 }
 
+fn active_config_slot() -> &'static RwLock<Option<PathBuf>> {
+    static SLOT: OnceLock<RwLock<Option<PathBuf>>> = OnceLock::new();
+    SLOT.get_or_init(|| RwLock::new(None))
+}
+
+/// Sets the merged rclone config used for data operations (explorer, mount,
+/// transfers), where TeraBox remotes are rewritten to the local Rust WebDAV
+/// bridge. Config-management commands keep using the real rclone.conf.
+pub fn set_active_config(path: Option<PathBuf>) {
+    *active_config_slot().write().unwrap() = path;
+}
+
+pub fn active_config_path() -> Option<PathBuf> {
+    active_config_slot().read().unwrap().clone()
+}
+
+/// Adds `--config <bridge config>` to a data rclone command when the TeraBox
+/// bridge is active.
+pub fn apply_config(cmd: &mut Command) {
+    if let Some(path) = active_config_path() {
+        cmd.arg("--config").arg(path);
+    }
+}
+
+/// Raw command using the user's real rclone.conf (config management, OAuth).
 fn command() -> Command {
     let mut cmd = Command::new(rclone_bin());
     cmd.kill_on_drop(true);
     cmd
 }
 
-/// Runs rclone and returns stdout, mapping failures to stderr text.
-pub async fn run_rclone(args: &[&str]) -> Result<String, String> {
+/// Command for data operations; routes through the TeraBox bridge config when
+/// active.
+fn data_command() -> Command {
+    let mut cmd = command();
+    apply_config(&mut cmd);
+    cmd
+}
+
+async fn run_rclone_raw(args: &[&str]) -> Result<String, String> {
     let output = command()
+        .args(args)
+        .output()
+        .await
+        .map_err(|e| format!("Falha ao executar rclone: {e}. Verifique se o rclone está instalado."))?;
+
+    if !output.status.success() {
+        let err = String::from_utf8_lossy(&output.stderr);
+        let msg = err.trim();
+        return Err(if msg.is_empty() {
+            format!("rclone terminou com erro ({})", output.status)
+        } else {
+            msg.to_string()
+        });
+    }
+    Ok(String::from_utf8_lossy(&output.stdout).to_string())
+}
+
+/// Runs a data rclone command and returns stdout, mapping failures to stderr.
+pub async fn run_rclone(args: &[&str]) -> Result<String, String> {
+    let output = data_command()
         .args(args)
         .output()
         .await
@@ -203,7 +256,7 @@ fn synthetic_terabox_provider() -> CloudProvider {
         id: "terabox".to_string(),
         label: "TeraBox".to_string(),
         oauth: false,
-        available: false,
+        available: true,
         options: vec![rdrive_core::ProviderOption {
             name: "cookie".to_string(),
             help: "Cookie da sessão TeraBox: cola o valor ndus ou o cookie completo copiado pela extensão (extensions/terabox-cookie).".to_string(),
@@ -368,7 +421,7 @@ pub async fn list_providers() -> Vec<CloudProvider> {
             }
         }
     }
-    let mut providers = match run_rclone(&["config", "providers"]).await {
+    let mut providers = match run_rclone_raw(&["config", "providers"]).await {
         Ok(out) => parse_providers(&out),
         Err(_) => fallback_providers(),
     };
@@ -384,7 +437,7 @@ pub async fn list_providers() -> Vec<CloudProvider> {
 }
 
 async fn config_dump() -> serde_json::Map<String, serde_json::Value> {
-    match run_rclone(&["config", "dump"]).await {
+    match run_rclone_raw(&["config", "dump"]).await {
         Ok(out) => serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(&out)
             .unwrap_or_default(),
         Err(_) => serde_json::Map::new(),
@@ -649,6 +702,210 @@ pub async fn update_terabox_cookie(remote: &str, cookie: &str) -> Result<String,
     }
     set_config_values(remote, &[("cookie", cookie)]).await?;
     Ok(format!("Cookie do TeraBox atualizado para '{remote}'."))
+}
+
+/// Configuration of a configured TeraBox remote read from rclone.conf.
+#[derive(Debug, Clone)]
+pub struct TeraboxRemoteConfig {
+    pub name: String,
+    pub cookie: String,
+    pub domain: String,
+    pub delete_permanently: bool,
+    pub upload_threads: usize,
+    pub user_agent: String,
+}
+
+/// Reads all TeraBox remote configurations from the real rclone.conf.
+pub async fn terabox_remotes() -> Vec<TeraboxRemoteConfig> {
+    let dump = config_dump().await;
+    let mut result = Vec::new();
+    for (name, entry) in dump.iter() {
+        if entry.get("type").and_then(|v| v.as_str()) != Some("terabox") {
+            continue;
+        }
+        let cookie = entry_value(entry, "cookie");
+        if cookie.trim().is_empty() {
+            continue;
+        }
+        let domain = {
+            let value = entry_value(entry, "domain");
+            if value.trim().is_empty() {
+                "https://www.terabox.com".to_string()
+            } else {
+                value
+            }
+        };
+        let delete_permanently = match entry.get("delete_permanently") {
+            Some(serde_json::Value::Bool(b)) => *b,
+            Some(serde_json::Value::String(s)) => s.eq_ignore_ascii_case("true"),
+            _ => false,
+        };
+        let upload_threads = match entry.get("upload_threads") {
+            Some(serde_json::Value::Number(n)) => n.as_u64().unwrap_or(5) as usize,
+            Some(serde_json::Value::String(s)) => s.parse().unwrap_or(5),
+            _ => 5,
+        };
+        let user_agent = entry_value(entry, "user_agent");
+        result.push(TeraboxRemoteConfig {
+            name: name.clone(),
+            cookie,
+            domain,
+            delete_permanently,
+            upload_threads,
+            user_agent,
+        });
+    }
+    result
+}
+
+async fn reread_config_file() -> Result<(PathBuf, String, String), String> {
+    let path = rclone_config_path()
+        .await
+        .ok_or_else(|| "Ficheiro rclone.conf não encontrado.".to_string())?;
+    let content = tokio::fs::read_to_string(&path)
+        .await
+        .map_err(|e| format!("Falha ao ler {}: {e}", path.display()))?;
+    if content.starts_with("RCLONE_ENCRYPT") {
+        return Err(
+            "A configuração do rclone está encriptada; não é possível editá-la diretamente."
+                .to_string(),
+        );
+    }
+    let newline = if content.contains("\r\n") { "\r\n" } else { "\n" };
+    Ok((path, content, newline.to_string()))
+}
+
+async fn write_config_file(path: &Path, content: &str) -> Result<(), String> {
+    let tmp = path.with_extension("conf.tmp");
+    tokio::fs::write(&tmp, content.as_bytes())
+        .await
+        .map_err(|e| format!("Falha ao escrever {}: {e}", tmp.display()))?;
+    if tokio::fs::rename(&tmp, path).await.is_err() {
+        tokio::fs::copy(&tmp, path)
+            .await
+            .map_err(|e| format!("Falha ao atualizar {}: {e}", path.display()))?;
+        let _ = tokio::fs::remove_file(&tmp).await;
+    }
+    Ok(())
+}
+
+/// Writes a merged rclone config where each TeraBox remote is exposed as a
+/// WebDAV remote pointing at the local Rust bridge. Other remotes are copied
+/// verbatim from the user's rclone.conf.
+pub async fn write_bridge_config(
+    endpoints: &HashMap<String, String>,
+) -> Result<PathBuf, String> {
+    let (_source_path, content, newline) = reread_config_file().await?;
+    let lines: Vec<&str> = content.lines().collect();
+    let mut out: Vec<String> = Vec::new();
+    let mut i = 0usize;
+    while i < lines.len() {
+        let line = lines[i];
+        let trimmed = line.trim();
+        if trimmed.starts_with('[') && trimmed.ends_with(']') {
+            let name = &trimmed[1..trimmed.len() - 1];
+            let start = i;
+            let mut end = i + 1;
+            while end < lines.len() && !lines[end].trim_start().starts_with('[') {
+                end += 1;
+            }
+            if let Some(url) = endpoints.get(name) {
+                out.push(format!("[{name}]"));
+                out.push("type = webdav".to_string());
+                out.push(format!("url = {url}"));
+                out.push("vendor = other".to_string());
+            } else {
+                for l in &lines[start..end] {
+                    out.push((*l).to_string());
+                }
+            }
+            i = end;
+        } else {
+            out.push(line.to_string());
+            i += 1;
+        }
+    }
+    let mut rendered = out.join(&newline);
+    if content.ends_with('\n') {
+        rendered.push_str(&newline);
+    }
+    let dir = dirs::data_local_dir()
+        .or_else(dirs::config_dir)
+        .unwrap_or_else(std::env::temp_dir)
+        .join("rdrive");
+    tokio::fs::create_dir_all(&dir)
+        .await
+        .map_err(|e| format!("Criar {}: {e}", dir.display()))?;
+    let path = dir.join("rclone-bridge.conf");
+    write_config_file(&path, &rendered).await?;
+    Ok(path)
+}
+
+/// Creates a remote section directly in rclone.conf (needed for TeraBox
+/// because the official rclone binary does not know the `terabox` backend;
+/// Rdrive talks to TeraBox in Rust and exposes it to rclone via WebDAV).
+pub async fn add_remote_section(name: &str, values: &[(&str, &str)]) -> Result<(), String> {
+    for (key, value) in values {
+        if key.contains(['\r', '\n']) || value.contains(['\r', '\n']) {
+            return Err("A configuração do remote não pode conter quebras de linha.".to_string());
+        }
+    }
+    let (path, content, newline) = reread_config_file().await?;
+    let header = format!("[{name}]");
+    if content.lines().any(|l| l.trim() == header) {
+        return Err(format!("Já existe um remote chamado '{name}'."));
+    }
+    let mut rendered = content.clone();
+    if !rendered.is_empty() && !rendered.ends_with('\n') {
+        rendered.push_str(&newline);
+    }
+    if !rendered.is_empty() && !rendered.ends_with(&format!("{newline}{newline}")) {
+        if !rendered.ends_with(&newline) {
+            rendered.push_str(&newline);
+        }
+        rendered.push_str(&newline);
+    }
+    rendered.push_str(&header);
+    rendered.push_str(&newline);
+    for (key, value) in values {
+        rendered.push_str(&format!("{key} = {value}"));
+        rendered.push_str(&newline);
+    }
+    write_config_file(&path, &rendered).await
+}
+
+/// Removes a remote section directly from rclone.conf.
+pub async fn remove_remote_section(name: &str) -> Result<(), String> {
+    let (path, content, newline) = reread_config_file().await?;
+    let lines: Vec<&str> = content.lines().collect();
+    let header = format!("[{name}]");
+    let mut out: Vec<String> = Vec::new();
+    let mut i = 0usize;
+    let mut removed = false;
+    while i < lines.len() {
+        if lines[i].trim() == header {
+            removed = true;
+            i += 1;
+            while i < lines.len() && !lines[i].trim_start().starts_with('[') {
+                i += 1;
+            }
+            continue;
+        }
+        out.push(lines[i].to_string());
+        i += 1;
+    }
+    if !removed {
+        return Err(format!("Remote '{name}' não encontrado em rclone.conf."));
+    }
+    // Trim extra blank lines left by the removed section.
+    while out.last().is_some_and(|l| l.trim().is_empty()) {
+        out.pop();
+    }
+    let mut rendered = out.join(&newline);
+    if !rendered.is_empty() {
+        rendered.push_str(&newline);
+    }
+    write_config_file(&path, &rendered).await
 }
 
 /// Returns true when the remote exists in the config but is not usable yet
@@ -980,16 +1237,39 @@ pub async fn create_remote(
         return Err("O nome do remote só pode conter letras, números, '-' e '_'.".to_string());
     }
 
-    let existing = run_rclone(&["listremotes"]).await?;
-    if existing.lines().any(|l| l.trim().trim_end_matches(':') == name) {
+    if config_dump().await.contains_key(&name) {
         return Err(format!("Já existe um remote chamado '{name}'."));
+    }
+
+    if provider == "terabox" {
+        let cookie = options
+            .iter()
+            .find(|(key, _)| key == "cookie")
+            .map(|(_, value)| value.trim().to_string())
+            .unwrap_or_default();
+        if cookie.is_empty() {
+            return Err("O cookie do TeraBox é obrigatório.".to_string());
+        }
+        let cookie = if cookie
+            .get(..7)
+            .is_some_and(|p| p.eq_ignore_ascii_case("cookie:"))
+        {
+            cookie[7..].trim().to_string()
+        } else {
+            cookie
+        };
+        if cookie.is_empty() {
+            return Err("O cookie do TeraBox é obrigatório.".to_string());
+        }
+        add_remote_section(&name, &[("type", "terabox"), ("cookie", &cookie)]).await?;
+        return Ok(format!("Remote '{name}' criado com sucesso."));
     }
 
     // rclone writes the remote entry before OAuth finishes; if the user closes
     // the browser or the flow fails we must remove that half-created entry so
     // it doesn't show up as a mountable cloud.
     let cleanup_partial = || async {
-        let _ = run_rclone(&["config", "delete", &name]).await;
+        let _ = run_rclone_raw(&["config", "delete", &name]).await;
     };
 
     let providers = list_providers().await;
@@ -1088,6 +1368,16 @@ pub async fn create_remote(
 }
 
 pub async fn delete_remote(remote: String) -> Result<String, String> {
+    let dump = config_dump().await;
+    let is_terabox = dump
+        .get(&remote)
+        .and_then(|entry| entry.get("type"))
+        .and_then(|v| v.as_str())
+        == Some("terabox");
+    if is_terabox {
+        remove_remote_section(&remote).await?;
+        return Ok(format!("Remote '{remote}' removido."));
+    }
     let output = command()
         .arg("config")
         .arg("delete")
@@ -1105,7 +1395,7 @@ pub async fn delete_remote(remote: String) -> Result<String, String> {
 
 pub async fn get_remote_about(remote: &str) -> Result<RemoteAbout, String> {
     let target = format!("{remote}:");
-    let output = command()
+    let output = data_command()
         .arg("about")
         .arg(&target)
         .arg("--json")
@@ -1194,7 +1484,7 @@ pub async fn lsjson_stream(
     category_flag(&mut args, category);
     args.push(target(remote, path));
 
-    let mut child = command()
+    let mut child = data_command()
         .args(&args)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -1395,7 +1685,7 @@ pub async fn download_file(remote: &str, path: &str) -> Result<String, String> {
 
 pub async fn preview_file(remote: &str, path: &str) -> Result<FilePreview, String> {
     let name = path.split('/').last().unwrap_or("arquivo").to_string();
-    let output = command()
+    let output = data_command()
         .arg("cat")
         .arg("--head")
         .arg("262144")
