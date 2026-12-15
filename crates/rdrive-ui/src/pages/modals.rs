@@ -1,6 +1,6 @@
 use crate::theme;
 use crate::viewmodel::ViewModel;
-use crate::widgets::{button, button_enabled, BtnKind};
+use crate::widgets::{button, button_enabled, provider_icon, BtnKind};
 use eframe::egui::{self, RichText};
 use egui_phosphor::regular as ph;
 use rdrive_core::{format_bytes, ToastKind, UiAction};
@@ -279,11 +279,24 @@ pub fn draw(ctx: &egui::Context, vm: &mut ViewModel, actions: &mut Vec<UiAction>
                                                 .color(m),
                                         );
                                         for p in oauth_list {
-                                            ui.selectable_value(
-                                                &mut draft.provider,
-                                                p.id.clone(),
-                                                &p.label,
-                                            );
+                                            let mut pick_icon = false;
+                                            ui.horizontal(|ui| {
+                                                ui.spacing_mut().item_spacing.x = 6.0;
+                                                if provider_icon(ui, &p.id, 18.0)
+                                                    .interact(egui::Sense::click())
+                                                    .clicked()
+                                                {
+                                                    pick_icon = true;
+                                                }
+                                                ui.selectable_value(
+                                                    &mut draft.provider,
+                                                    p.id.clone(),
+                                                    &p.label,
+                                                );
+                                            });
+                                            if pick_icon {
+                                                draft.provider = p.id.clone();
+                                            }
                                         }
                                     }
                                     if has_oauth && has_other {
@@ -297,11 +310,24 @@ pub fn draw(ctx: &egui::Context, vm: &mut ViewModel, actions: &mut Vec<UiAction>
                                                 .color(m),
                                         );
                                         for p in other_list {
-                                            ui.selectable_value(
-                                                &mut draft.provider,
-                                                p.id.clone(),
-                                                &p.label,
-                                            );
+                                            let mut pick_icon = false;
+                                            ui.horizontal(|ui| {
+                                                ui.spacing_mut().item_spacing.x = 6.0;
+                                                if provider_icon(ui, &p.id, 18.0)
+                                                    .interact(egui::Sense::click())
+                                                    .clicked()
+                                                {
+                                                    pick_icon = true;
+                                                }
+                                                ui.selectable_value(
+                                                    &mut draft.provider,
+                                                    p.id.clone(),
+                                                    &p.label,
+                                                );
+                                            });
+                                            if pick_icon {
+                                                draft.provider = p.id.clone();
+                                            }
                                         }
                                     }
                                 });

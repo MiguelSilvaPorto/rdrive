@@ -2,7 +2,7 @@ use crate::theme;
 use crate::viewmodel::{MoveDraft, PreviewDraft, ShareDraft, SortKey, ViewModel};
 use crate::widgets::{
     button, button_enabled, card, category_supported_for_provider, entry_icon, format_size,
-    icon_button, provider_label, short_date, BtnKind,
+    icon_button, provider_icon, provider_label, short_date, BtnKind,
 };
 use eframe::egui::{self, Color32, RichText};
 use egui_phosphor::regular as ph;
@@ -139,11 +139,24 @@ pub fn draw(ui: &mut egui::Ui, vm: &mut ViewModel, actions: &mut Vec<UiAction>) 
             ))
             .show_ui(ui, |ui| {
                 for r in &remotes {
-                    ui.selectable_value(
-                        &mut selected,
-                        r.name.clone(),
-                        format!("{} · {}", r.name, provider_label(&r.r#type)),
-                    );
+                    let mut pick_icon = false;
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 6.0;
+                        if provider_icon(ui, &r.r#type, 18.0)
+                            .interact(egui::Sense::click())
+                            .clicked()
+                        {
+                            pick_icon = true;
+                        }
+                        ui.selectable_value(
+                            &mut selected,
+                            r.name.clone(),
+                            format!("{} · {}", r.name, provider_label(&r.r#type)),
+                        );
+                    });
+                    if pick_icon {
+                        selected = r.name.clone();
+                    }
                 }
             });
         if selected != remote_name {

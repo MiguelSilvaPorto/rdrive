@@ -269,6 +269,108 @@ pub fn section_label(ui: &mut egui::Ui, text: &str) {
 }
 
 // ---------------------------------------------------------------------------
+// Provider brand icons
+// ---------------------------------------------------------------------------
+
+/// Embedded 64x64 PNG icon for known rclone providers.
+pub fn provider_icon_png(id: &str) -> Option<&'static [u8]> {
+    let bytes: &'static [u8] = match id {
+        "azureblob" => include_bytes!("../../../assets/providers/azureblob.png"),
+        "azurefiles" => include_bytes!("../../../assets/providers/azurefiles.png"),
+        "b2" => include_bytes!("../../../assets/providers/b2.png"),
+        "box" => include_bytes!("../../../assets/providers/box.png"),
+        "cloudinary" => include_bytes!("../../../assets/providers/cloudinary.png"),
+        "drive" => include_bytes!("../../../assets/providers/drive.png"),
+        "dropbox" => include_bytes!("../../../assets/providers/dropbox.png"),
+        "fichier" => include_bytes!("../../../assets/providers/fichier.png"),
+        "filen" => include_bytes!("../../../assets/providers/filen.png"),
+        "filescom" => include_bytes!("../../../assets/providers/filescom.png"),
+        "gofile" => include_bytes!("../../../assets/providers/gofile.png"),
+        "google cloud storage" => {
+            include_bytes!("../../../assets/providers/google-cloud-storage.png")
+        }
+        "google photos" => include_bytes!("../../../assets/providers/google-photos.png"),
+        "hidrive" => include_bytes!("../../../assets/providers/hidrive.png"),
+        "huaweidrive" => include_bytes!("../../../assets/providers/huaweidrive.png"),
+        "imagekit" => include_bytes!("../../../assets/providers/imagekit.png"),
+        "internetarchive" => {
+            include_bytes!("../../../assets/providers/internetarchive.png")
+        }
+        "internxt" => include_bytes!("../../../assets/providers/internxt.png"),
+        "jottacloud" => include_bytes!("../../../assets/providers/jottacloud.png"),
+        "kdrive" => include_bytes!("../../../assets/providers/kdrive.png"),
+        "koofr" => include_bytes!("../../../assets/providers/koofr.png"),
+        "mailru" => include_bytes!("../../../assets/providers/mailru.png"),
+        "mega" => include_bytes!("../../../assets/providers/mega.png"),
+        "onedrive" => include_bytes!("../../../assets/providers/onedrive.png"),
+        "pcloud" => include_bytes!("../../../assets/providers/pcloud.png"),
+        "pikpak" => include_bytes!("../../../assets/providers/pikpak.png"),
+        "pixeldrain" => include_bytes!("../../../assets/providers/pixeldrain.png"),
+        "premiumizeme" => include_bytes!("../../../assets/providers/premiumizeme.png"),
+        "protondrive" => include_bytes!("../../../assets/providers/protondrive.png"),
+        "putio" => include_bytes!("../../../assets/providers/putio.png"),
+        "s3" => include_bytes!("../../../assets/providers/s3.png"),
+        "seafile" => include_bytes!("../../../assets/providers/seafile.png"),
+        "sharefile" => include_bytes!("../../../assets/providers/sharefile.png"),
+        "sharepoint" => include_bytes!("../../../assets/providers/sharepoint.png"),
+        "sia" => include_bytes!("../../../assets/providers/sia.png"),
+        "storj" => include_bytes!("../../../assets/providers/storj.png"),
+        "swift" => include_bytes!("../../../assets/providers/swift.png"),
+        "ulozto" => include_bytes!("../../../assets/providers/ulozto.png"),
+        "yandex" => include_bytes!("../../../assets/providers/yandex.png"),
+        "zoho" => include_bytes!("../../../assets/providers/zoho.png"),
+        _ => return None,
+    };
+    Some(bytes)
+}
+
+/// Phosphor fallback icon for providers without a bundled brand image.
+pub fn provider_fallback_icon(id: &str) -> &'static str {
+    use egui_phosphor::regular as ph;
+    match id {
+        "local" | "smb" => ph::HARD_DRIVES,
+        "crypt" => ph::LOCK,
+        "alias" => ph::LINK,
+        "webdav" | "http" | "sftp" | "ftp" => ph::GLOBE,
+        "union" | "compress" | "chunker" | "hasher" => ph::STACK,
+        _ => ph::CLOUD,
+    }
+}
+
+pub fn provider_icon_texture(
+    ctx: &egui::Context,
+    id: &str,
+) -> Option<egui::TextureHandle> {
+    let bytes = provider_icon_png(id)?;
+    let key = format!("rdrive-provider-icon:{id}");
+    let tex_id = egui::Id::new(&key);
+    if let Some(tex) = ctx.data(|d| d.get_temp::<egui::TextureHandle>(tex_id)) {
+        return Some(tex);
+    }
+    let decoded =
+        image::load_from_memory_with_format(bytes, image::ImageFormat::Png).ok()?.to_rgba8();
+    let (w, h) = decoded.dimensions();
+    let color_image =
+        egui::ColorImage::from_rgba_unmultiplied([w as usize, h as usize], decoded.as_raw());
+    let tex = ctx.load_texture(key, color_image, egui::TextureOptions::LINEAR);
+    ctx.data_mut(|d| d.insert_temp(tex_id, tex.clone()));
+    Some(tex)
+}
+
+/// Draws the provider's brand icon (or a themed fallback glyph).
+pub fn provider_icon(ui: &mut egui::Ui, id: &str, size: f32) -> egui::Response {
+    if let Some(tex) = provider_icon_texture(ui.ctx(), id) {
+        ui.add(egui::Image::new((tex.id(), egui::vec2(size, size))))
+    } else {
+        ui.label(
+            RichText::new(provider_fallback_icon(id))
+                .size(size * 0.9)
+                .color(theme::accent()),
+        )
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Icons / formatting helpers
 // ---------------------------------------------------------------------------
 

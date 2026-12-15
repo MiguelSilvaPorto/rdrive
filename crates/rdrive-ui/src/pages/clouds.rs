@@ -1,7 +1,7 @@
 use crate::theme;
 use crate::viewmodel::{AboutModal, MountDraft, ViewModel};
 use crate::widgets::{
-    button, button_enabled, card, kind_display_name, provider_label, BtnKind,
+    button, button_enabled, card, kind_display_name, provider_icon, provider_label, BtnKind,
 };
 use eframe::egui::{self, Color32, RichText};
 use egui_phosphor::regular as ph;
@@ -205,11 +205,7 @@ fn draw_remote_card(
         ui.set_width(ui.available_width());
 
         ui.horizontal_wrapped(|ui| {
-            ui.label(
-                RichText::new(ph::CLOUD)
-                    .size(18.0)
-                    .color(theme::accent()),
-            );
+            provider_icon(ui, &remote.r#type, 20.0);
             ui.label(RichText::new(&remote.name).strong().size(16.0));
             ui.label(
                 RichText::new(kind_display_name(&remote.r#type))

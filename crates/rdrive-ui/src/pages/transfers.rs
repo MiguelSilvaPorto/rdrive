@@ -1,6 +1,6 @@
 use crate::theme;
 use crate::viewmodel::ViewModel;
-use crate::widgets::{button, button_enabled, card, provider_label, BtnKind};
+use crate::widgets::{button, button_enabled, card, provider_icon, provider_label, BtnKind};
 use eframe::egui::{self, Color32, RichText};
 use egui_phosphor::regular as ph;
 use rdrive_core::{TransferStatus, UiAction};
@@ -45,11 +45,24 @@ pub fn draw(ui: &mut egui::Ui, vm: &mut ViewModel, actions: &mut Vec<UiAction>) 
                 .selected_text(vm.transfer_form.remote.clone())
                 .show_ui(ui, |ui| {
                     for r in &remotes {
-                        ui.selectable_value(
-                            &mut vm.transfer_form.remote,
-                            r.name.clone(),
-                            format!("{} ({})", r.name, provider_label(&r.r#type)),
-                        );
+                        let mut pick_icon = false;
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 6.0;
+                            if provider_icon(ui, &r.r#type, 18.0)
+                                .interact(egui::Sense::click())
+                                .clicked()
+                            {
+                                pick_icon = true;
+                            }
+                            ui.selectable_value(
+                                &mut vm.transfer_form.remote,
+                                r.name.clone(),
+                                format!("{} ({})", r.name, provider_label(&r.r#type)),
+                            );
+                        });
+                        if pick_icon {
+                            vm.transfer_form.remote = r.name.clone();
+                        }
                     }
                 });
             ui.add_space(8.0);
