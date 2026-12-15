@@ -64,6 +64,31 @@ impl Backend {
         match rdrive_rclone::list_remotes().await {
             Ok(mut remotes) => {
                 self.mounts.enrich(&mut remotes);
+                // OneDrive remotes created via `rclone config create` may be
+                // missing drive_id/drive_type; repair them before listing.
+                for r in remotes.iter_mut() {
+                    if r.r#type == "onedrive" && r.needs_auth {
+                        match rdrive_rclone::ensure_onedrive_drive_config(&r.name).await {
+                            Ok(true) => {
+                                r.needs_auth = false;
+                                let _ = self.tx.send(BackendEvent::Toast {
+                                    kind: ToastKind::Success,
+                                    message: format!(
+                                        "Configuração do OneDrive '{}' concluída.",
+                                        r.name
+                                    ),
+                                });
+                            }
+                            Ok(false) => {}
+                            Err(e) => {
+                                tracing::warn!(
+                                    "Não foi possível completar a configuração do OneDrive '{}': {e}",
+                                    r.name
+                                );
+                            }
+                        }
+                    }
+                }
                 let usable: Vec<String> = remotes
                     .iter()
                     .filter(|r| !r.needs_auth)

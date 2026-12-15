@@ -347,6 +347,12 @@ fn entry_needs_auth(
     let Some(entry) = entry else {
         return false;
     };
+    // OneDrive also needs its drive_id/drive_type resolved after OAuth.
+    if kind == "onedrive" {
+        return entry_value(entry, "token").trim().is_empty()
+            || entry_value(entry, "drive_id").trim().is_empty()
+            || entry_value(entry, "drive_type").trim().is_empty();
+    }
     if let Some(p) = provider {
         if p.oauth {
             return entry_value(entry, "token").trim().is_empty();
@@ -410,6 +416,84 @@ pub async fn list_remotes() -> Result<Vec<RemoteDrive>, String> {
         });
     }
     Ok(remotes)
+}
+
+/// Some providers need a post-OAuth step that `rclone config create
+/// --auto-confirm` skips: OneDrive requires `drive_id` and `drive_type`.
+/// This fetches them from Microsoft Graph using the freshly stored token and
+/// updates the rclone config. Returns Ok(true) if the remote was repaired.
+pub async fn ensure_onedrive_drive_config(remote: &str) -> Result<bool, String> {
+    let remote = remote.trim().trim_end_matches(':');
+    let dump = config_dump().await;
+    let Some(entry) = dump.get(remote) else {
+        return Ok(false);
+    };
+    let kind = entry.get("type").and_then(|v| v.as_str()).unwrap_or("");
+    if kind != "onedrive" {
+        return Ok(false);
+    }
+    let has_drive_id = !entry_value(entry, "drive_id").trim().is_empty();
+    let has_drive_type = !entry_value(entry, "drive_type").trim().is_empty();
+    if has_drive_id && has_drive_type {
+        return Ok(false);
+    }
+    let token_raw = entry_value(entry, "token");
+    let token: serde_json::Value = serde_json::from_str(&token_raw)
+        .map_err(|e| format!("token do OneDrive inválido: {e}"))?;
+    let access = token
+        .get("access_token")
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    if access.is_empty() {
+        return Err("token de acesso ausente; reautentique o remote.".to_string());
+    }
+    let auth_header = format!("Authorization: Bearer {access}");
+    let output = Command::new("curl")
+        .args([
+            "-fsSL",
+            "--max-time",
+            "20",
+            "-H",
+            &auth_header,
+            "https://graph.microsoft.com/v1.0/me/drive",
+        ])
+        .stdin(Stdio::null())
+        .output()
+        .await
+        .map_err(|e| format!("curl indisponível para consultar o OneDrive: {e}"))?;
+    if !output.status.success() {
+        let err = String::from_utf8_lossy(&output.stderr);
+        return Err(format!(
+            "falha ao consultar o OneDrive: {}",
+            compact_rclone_error(&output.stderr, &err.as_bytes())
+        ));
+    }
+    let info: serde_json::Value = serde_json::from_slice(&output.stdout)
+        .map_err(|e| format!("resposta inválida do OneDrive: {e}"))?;
+    let drive_id = info
+        .get("id")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    let drive_type = info
+        .get("driveType")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    if drive_id.is_empty() || drive_type.is_empty() {
+        return Err("o OneDrive não devolveu drive_id/drive_type.".to_string());
+    }
+    run_rclone(&[
+        "config",
+        "update",
+        remote,
+        "drive_id",
+        &drive_id,
+        "drive_type",
+        &drive_type,
+    ])
+    .await?;
+    Ok(true)
 }
 
 /// Returns true when the remote exists in the config but is not usable yet
@@ -588,7 +672,14 @@ pub async fn reconnect_remote(remote: &str) -> Result<String, String> {
         .and_then(|v| v.as_str())
         .unwrap_or("");
     let meta = providers.iter().find(|p| p.id == kind);
-    if entry_needs_auth(kind, dump.get(&remote_trimmed), meta) {
+    if entry_needs_auth(kind, dump.get(&remote_trimmed), meta) && kind != "onedrive" {
+        return Err(format!(
+            "A autorização de '{remote_trimmed}' não foi concluída. Tente novamente."
+        ));
+    }
+    if kind == "onedrive" {
+        ensure_onedrive_drive_config(&remote_trimmed).await?;
+    } else if entry_needs_auth(kind, dump.get(&remote_trimmed), meta) {
         return Err(format!(
             "A autorização de '{remote_trimmed}' não foi concluída. Tente novamente."
         ));
@@ -698,7 +789,9 @@ pub async fn create_remote(
 
     // Double-check that the remote is actually usable before keeping it.
     let dump = config_dump().await;
-    if entry_needs_auth(&provider, dump.get(&name), meta) {
+    if entry_needs_auth(&provider, dump.get(&name), meta)
+        && !(provider == "onedrive" && !entry_value(dump.get(&name).unwrap_or(&serde_json::Value::Null), "token").trim().is_empty())
+    {
         cleanup_partial().await;
         return Err(if is_oauth {
             format!(
@@ -709,6 +802,13 @@ pub async fn create_remote(
                 "Faltam campos obrigatórios na configuração de '{name}'. O remote não foi adicionado."
             )
         });
+    }
+    if provider == "onedrive" {
+        ensure_onedrive_drive_config(&name).await.map_err(|e| {
+            format!(
+                "Nuvem '{name}' autorizada, mas não foi possível concluir a configuração do OneDrive: {e}"
+            )
+        })?;
     }
 
     Ok(if is_oauth {
