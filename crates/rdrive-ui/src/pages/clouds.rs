@@ -96,27 +96,49 @@ pub fn draw(ui: &mut egui::Ui, vm: &mut ViewModel, actions: &mut Vec<UiAction>) 
     }
 
     if vm.remotes.is_empty() {
-        ui.add_space(48.0);
-        ui.vertical_centered(|ui| {
-            ui.label(
-                RichText::new(ph::CLOUD)
-                    .size(52.0)
+        // Centre the empty state both horizontally and vertically in the
+        // remaining area, slightly above the geometric centre so it reads as
+        // balanced next to the header and warning banner.
+        let avail = ui.available_size();
+        let block_height = 210.0;
+        let top = ((avail.y - block_height) * 0.40).max(20.0);
+        let badge_bg = if dark {
+            Color32::from_rgb(28, 46, 82)
+        } else {
+            Color32::from_rgb(226, 238, 255)
+        };
+        ui.allocate_ui_with_layout(
+            avail,
+            egui::Layout::top_down(egui::Align::Center),
+            |ui| {
+                ui.add_space(top);
+                egui::Frame::new()
+                    .fill(badge_bg)
+                    .corner_radius(egui::CornerRadius::same(20))
+                    .inner_margin(egui::Margin::same(16))
+                    .show(ui, |ui| {
+                        ui.label(RichText::new(ph::CLOUD).size(40.0).color(theme::accent()));
+                    });
+                ui.add_space(14.0);
+                ui.label(
+                    RichText::new("Nenhuma nuvem configurada")
+                        .strong()
+                        .size(21.0),
+                );
+                ui.add_space(6.0);
+                ui.label(
+                    RichText::new(
+                        "Adicione uma conta (Google Drive, OneDrive, Dropbox, ...) para começar.",
+                    )
+                    .size(14.0)
                     .color(theme::muted_color(dark)),
-            );
-            ui.add_space(4.0);
-            ui.label(
-                RichText::new("Nenhuma nuvem configurada")
-                    .strong()
-                    .size(18.0),
-            );
-            ui.add_space(2.0);
-            ui.label(
-                RichText::new(
-                    "Use «Nova nuvem» para adicionar Google Drive, OneDrive, Dropbox e outros.",
-                )
-                .color(theme::muted_color(dark)),
-            );
-        });
+                );
+                ui.add_space(18.0);
+                if button(ui, format!("{}  Nova nuvem", ph::PLUS), BtnKind::Primary).clicked() {
+                    open_new_cloud_modal(vm);
+                }
+            },
+        );
         return;
     }
 
