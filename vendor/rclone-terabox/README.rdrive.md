@@ -18,6 +18,14 @@ Os ficheiros em `backend/terabox/` (e `docs/content/terabox.md`,
 Alteração local do Rdrive: registo do backend em
 `backend/all/all.go` (`_ "github.com/rclone/rclone/backend/terabox"`).
 
+## Snapshot congelado
+
+Este código está **congelado** no repositório do Rdrive: não há atualizações
+automáticas nem downloads em runtime do GitHub/PR. O ficheiro
+`vendor/UPSTREAM.lock.json` regista os commits de origem e os hashes SHA-256
+dos ficheiros. Mesmo que o PR ou o repositório de origem sejam apagados ou
+alterados, a cópia necessária continua neste repositório.
+
 ## Porque está aqui?
 
 O Rdrive compila este código localmente com o Go instalado na máquina, em vez

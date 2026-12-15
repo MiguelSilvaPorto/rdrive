@@ -1,0 +1,32 @@
+{
+  "description": "Frozen snapshot of upstream sources vendored in vendor/rclone-terabox. No automatic updates are fetched; this repository keeps the copy forever.",
+  "rclone_base": {
+    "repository": "https://github.com/rclone/rclone",
+    "tag": "v1.76.1",
+    "commit": "90b51bb9bccc1df9ab0edb9524b30345315ab00b",
+    "license": "MIT"
+  },
+  "terabox_backend": {
+    "pull_request": "https://github.com/rclone/rclone/pull/8508",
+    "repository": "https://github.com/x1arch/rclone",
+    "branch": "backend/terabox",
+    "commit": "d00cbdf4946b8e80b8c78e9f49b4092214750b38",
+    "license": "MIT",
+    "local_changes": [
+      "backend/all/all.go: added blank import of github.com/rclone/rclone/backend/terabox"
+    ]
+  },
+  "frozen": true,
+  "auto_update": false,
+  "sha256": {
+    "backend/terabox/api.go": "7be9df039435aa31d74dbbc9acee4a2a5e46a7495179eaef805b3faf150b49da",
+    "backend/terabox/terabox.go": "b156e14d1d5a06a76bca2279f26712038d73e8d5be00610e625d4e1922d522ae",
+    "backend/terabox/util.go": "4cef2194ec58299a437739b8e305ec6d62dbd6afadfe2e05ea321990e8d58c14",
+    "backend/terabox/terabox_test.go": "558e7bd0ea4bdb262cca9d1f21c246dfa0c263ebec1286a8a0c9e8f0e3d21ecb",
+    "backend/terabox/api/errors.go": "48eadd9b8660bd470288f4b100e0f314f0ac16c92d081ce0d3076294f0fe68a9",
+    "backend/terabox/api/types.go": "df4a91c9bf2c29e93d40e6c382949ea33c7df02e4f2d35e1e9512fca2fa0458a",
+    "backend/all/all.go": "8eb37493fab08e9fa530feef72eb405b5419c41ec204cd7df4ec6eb916ec8761",
+    "docs/content/terabox.md": "10edaa2c3c2551330f95792307d1f8b6de315c8f6f3912e9bb1e89aec11cbc3e",
+    "docs/data/backends/terabox.yaml": "4b32176e7a1bcdb4af429c2316249a7226c84a5606aaf3a730d1a24f08a3d90c"
+  }
+}
