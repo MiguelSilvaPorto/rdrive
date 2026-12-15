@@ -1,24 +1,36 @@
 # TeraBox no Rdrive
 
-O rclone oficial ainda não tem backend TeraBox. O Rdrive integra o TeraBox
-através de um **rclone com o backend `terabox`** (fork `bclone`, que inclui
-todos os backends oficiais + `terabox`), descarregado e gerido pela própria
-aplicação. Depois de criado, o remote TeraBox funciona como qualquer outro:
-explorador, transferências, cache, armazenamento, montagem como unidade de
-rede ou disco local, auto-remontagem, etc.
+O rclone oficial ainda não inclui backend TeraBox (existe um PR aberto,
+[`rclone/rclone#8508`](https://github.com/rclone/rclone/pull/8508)). Por isso o
+Rdrive inclui o código-fonte necessário em `vendor/rclone-terabox/`: o rclone
+oficial v1.76.1 com o backend `terabox` adicionado localmente, sob licença MIT.
 
-## 1. Instalar o suporte TeraBox
+O Rdrive **não descarrega binários de forks de terceiros**: compila o seu
+próprio rclone localmente com o Go instalado na máquina. Depois de criado, o
+remote TeraBox funciona como qualquer outro: explorador, transferências,
+cache, armazenamento, montagem como unidade de rede ou disco local,
+auto-remontagem, etc.
+
+## 1. Compilar o suporte TeraBox
+
+Requisitos: **Go 1.26+** no PATH (ou variável `RDRIVE_GO` com o caminho do
+executável `go`). Na primeira compilação o Go descarrega os módulos oficiais
+listados em `go.mod`/`go.sum`; não é descarregado nenhum binário pronto.
 
 1. Abre o Rdrive → **Nuvem → Nova nuvem**.
 2. Em **Provedor**, escolhe **TeraBox**.
-3. Clica **Instalar suporte TeraBox**.
-   - A app descarrega a release mais recente do `bclone` para o teu SO/arquitetura
-     e coloca o binário em `%LOCALAPPDATA%\rdrive\bin\rclone.exe` (Windows) ou
+3. Clica **Compilar suporte TeraBox**.
+   - A app compila `vendor/rclone-terabox` e coloca o binário em
+     `%LOCALAPPDATA%\rdrive\bin\rclone.exe` (Windows) ou
      `~/.local/share/rdrive/bin/rclone` (Linux).
+   - A primeira compilação pode demorar alguns minutos; as seguintes são
+     rápidas.
    - A partir daí, todas as operações rclone do Rdrive usam esse binário
      (continua a suportar Google Drive, OneDrive, etc.).
-   - Se preferires usar o teu próprio binário, coloca-o nesse caminho ou define
-     a variável de ambiente `RDRIVE_RCLONE` com o caminho do executável.
+   - Se o código-fonte não estiver ao lado do executável, define
+     `RDRIVE_RCLONE_SRC` com o caminho de `vendor/rclone-terabox`, ou usa
+     `RDRIVE_RCLONE` para apontar para um binário rclone já compilado com o
+     backend `terabox`.
 
 ## 2. Extrair o cookie do TeraBox
 
@@ -28,7 +40,8 @@ inclui uma extensão de browser que lê os cookies `HttpOnly` via API
 
 1. Instala a extensão incluída em `extensions/terabox-cookie/`:
    - Chrome/Edge → `chrome://extensions` → ativa **Modo de programador** →
-     **Carregar sem compactação** → escolhe a pasta `extensions/terabox-cookie`.
+     **Carregar sem compactação** → escolhe a pasta `extensions/terabox-cookie`
+     (ver `extensions/terabox-cookie/README.md`).
 2. Abre `https://www.terabox.com/main` e inicia sessão na tua conta.
 3. Com a sessão aberta, clica no ícone da extensão **Rdrive TeraBox Cookie**.
 4. Clica **Copiar cookie completo** (ou **Copiar só o valor ndus**).

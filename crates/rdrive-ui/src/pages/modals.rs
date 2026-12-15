@@ -454,7 +454,7 @@ pub fn draw(ctx: &egui::Context, vm: &mut ViewModel, actions: &mut Vec<UiAction>
                     ui.add_space(4.0);
                     ui.label(
                         RichText::new(format!(
-                            "{} requer suporte adicional no rclone (backend TeraBox). Instala o rclone com TeraBox para poderes criar e montar esta nuvem."
+                            "{} requer suporte adicional no rclone (backend TeraBox). O Rdrive compila o rclone a partir do código vendorizado com o Go local (Go 1.26+); na primeira vez pode demorar alguns minutos."
                             , provider_label_text
                         ))
                         .small()
@@ -464,11 +464,11 @@ pub fn draw(ctx: &egui::Context, vm: &mut ViewModel, actions: &mut Vec<UiAction>
                     if installing_terabox {
                         ui.horizontal(|ui| {
                             ui.spinner();
-                            ui.label("A descarregar suporte TeraBox...");
+                            ui.label("A compilar suporte TeraBox (código vendorizado)...");
                         });
                     } else if button(
                         ui,
-                        format!("{}  Instalar suporte TeraBox", ph::CLOUD_ARROW_DOWN),
+                        format!("{}  Compilar suporte TeraBox", ph::CLOUD_ARROW_DOWN),
                         BtnKind::Primary,
                     )
                     .clicked()

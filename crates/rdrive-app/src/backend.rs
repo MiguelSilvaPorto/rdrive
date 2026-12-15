@@ -474,7 +474,7 @@ async fn handle_action(backend: Arc<Backend>, action: UiAction) {
         UiAction::InstallTeraBoxRclone => {
             backend.toast(
                 ToastKind::Info,
-                "A descarregar suporte TeraBox (rclone com backend TeraBox)...",
+                "A compilar suporte TeraBox a partir do código vendorizado (pode demorar alguns minutos na primeira vez)...",
             );
             match rdrive_platform::install_terabox_rclone().await {
                 Ok(msg) => {

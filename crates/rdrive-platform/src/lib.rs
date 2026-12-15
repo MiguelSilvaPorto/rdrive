@@ -113,135 +113,138 @@ pub fn set_autostart(enabled: bool) -> Result<(), String> {
     result.map_err(|e| format!("Falha ao configurar autostart: {e}"))
 }
 
-/// Downloads and installs the TeraBox-capable rclone build (bclone fork,
-/// which bundles the unofficial `terabox` backend) into Rdrive's managed bin
-/// directory. Once installed, `rdrive_rclone::rclone_bin()` automatically
-/// prefers it for every rclone command (mount, explorer, transfers, cache).
-pub async fn install_terabox_rclone() -> Result<String, String> {
-    let asset = match (std::env::consts::OS, std::env::consts::ARCH) {
-        ("windows", "x86_64") => "windows-amd64.zip",
-        ("windows", "aarch64") => "windows-arm64.zip",
-        ("linux", "x86_64") => "linux-amd64.zip",
-        ("linux", "aarch64") => "linux-arm64.zip",
-        ("macos", "x86_64") => "osx-amd64.zip",
-        ("macos", "aarch64") => "osx-arm64.zip",
-        (os, arch) => {
-            return Err(format!(
-                "Sem binário TeraBox para {os}/{arch}."
-            ))
-        }
+/// Locates the vendored rclone source tree (official rclone + TeraBox
+/// backend) shipped with the Rdrive repository.
+fn terabox_rclone_source_dir() -> Option<std::path::PathBuf> {
+    let is_source = |dir: &std::path::Path| {
+        dir.join("go.mod").is_file() && dir.join("backend/terabox/terabox.go").is_file()
     };
-    let api = Command::new("curl")
-        .args([
-            "-fsSL",
-            "--max-time",
-            "30",
-            "-H",
-            "User-Agent: rdrive",
-            "https://api.github.com/repos/BenjiThatFoxGuy/bclone/releases/latest",
-        ])
-        .output()
-        .await
-        .map_err(|e| format!("Falha ao consultar releases do rclone TeraBox: {e}"))?;
-    if !api.status.success() {
-        return Err(
-            "Não foi possível consultar a última versão do rclone com TeraBox (GitHub)."
-                .to_string(),
-        );
+    if let Ok(path) = std::env::var("RDRIVE_RCLONE_SRC") {
+        let dir = std::path::PathBuf::from(path);
+        if is_source(&dir) {
+            return Some(dir);
+        }
     }
-    let info: serde_json::Value = serde_json::from_slice(&api.stdout)
-        .map_err(|e| format!("Resposta inválida do GitHub: {e}"))?;
-    let tag = info
-        .get("tag_name")
-        .and_then(|v| v.as_str())
-        .ok_or_else(|| "Não foi possível obter a versão do rclone TeraBox.".to_string())?;
-    let url = format!(
-        "https://github.com/BenjiThatFoxGuy/bclone/releases/download/{tag}/bclone-{tag}-{asset}"
+    let mut candidates = Vec::new();
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            candidates.push(dir.join("vendor/rclone-terabox"));
+            candidates.push(dir.join("../../vendor/rclone-terabox"));
+            candidates.push(dir.join("../vendor/rclone-terabox"));
+        }
+    }
+    if let Ok(cwd) = std::env::current_dir() {
+        candidates.push(cwd.join("vendor/rclone-terabox"));
+    }
+    candidates.push(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../vendor/rclone-terabox"),
     );
-    let zip_path = std::env::temp_dir().join("rdrive-terabox-rclone.zip");
-    let output = Command::new("curl")
-        .args([
-            "-fL",
-            "--retry",
-            "3",
-            "--max-time",
-            "600",
-            "-H",
-            "User-Agent: rdrive",
-            "-o",
-            &zip_path.to_string_lossy(),
-            &url,
-        ])
+    candidates.into_iter().find(|dir| is_source(dir))
+}
+
+fn go_binary() -> String {
+    std::env::var("RDRIVE_GO")
+        .ok()
+        .filter(|value| !value.trim().is_empty())
+        .unwrap_or_else(|| "go".to_string())
+}
+
+/// Compiles the vendored TeraBox-capable rclone (official rclone v1.76.1 +
+/// the TeraBox backend from PR #8508) using the local Go toolchain and
+/// installs the resulting binary into Rdrive's managed bin directory. No
+/// third-party prebuilt binaries are downloaded. Once installed,
+/// `rdrive_rclone::rclone_bin()` automatically prefers it for every rclone
+/// command (mount, explorer, transfers, cache).
+pub async fn install_terabox_rclone() -> Result<String, String> {
+    let src = terabox_rclone_source_dir().ok_or_else(|| {
+        "Código-fonte do rclone TeraBox (vendor/rclone-terabox) não encontrado. \
+         Corre o Rdrive a partir do repositório ou define RDRIVE_RCLONE_SRC."
+            .to_string()
+    })?;
+    let go = go_binary();
+    let go_version = Command::new(&go)
+        .arg("version")
+        .stdin(Stdio::null())
         .output()
         .await
-        .map_err(|e| format!("Falha ao descarregar o rclone TeraBox: {e}"))?;
-    if !output.status.success() {
-        return Err(format!(
-            "Falha ao descarregar o rclone TeraBox de {url}."
-        ));
+        .map_err(|e| {
+            format!(
+                "Go não encontrado ('{go}'): {e}. Instala o Go 1.26+ (https://go.dev/dl/) \
+                 ou define RDRIVE_GO com o caminho do executável."
+            )
+        })?;
+    if !go_version.status.success() {
+        return Err("O comando 'go version' falhou; verifica a instalação do Go.".to_string());
     }
 
     let dest = rdrive_rclone::managed_rclone_path();
-    let dest_for_extract = dest.clone();
-    let zip_for_extract = zip_path.clone();
-    tokio::task::spawn_blocking(move || -> Result<(), String> {
-        if let Some(parent) = dest_for_extract.parent() {
-            std::fs::create_dir_all(parent)
-                .map_err(|e| format!("Criar {}: {e}", parent.display()))?;
-        }
-        let file = std::fs::File::open(&zip_for_extract)
-            .map_err(|e| format!("Abrir zip do rclone TeraBox: {e}"))?;
-        let mut archive = zip::ZipArchive::new(file)
-            .map_err(|e| format!("Zip do rclone TeraBox inválido: {e}"))?;
-        let mut extracted = false;
-        for i in 0..archive.len() {
-            let mut entry = archive
-                .by_index(i)
-                .map_err(|e| format!("Ler zip do rclone TeraBox: {e}"))?;
-            let name = entry.name().to_string();
-            let lower = name.to_lowercase();
-            if lower.ends_with('/') {
-                continue;
-            }
-            let base = lower.rsplit('/').next().unwrap_or(&lower);
-            if matches!(base, "bclone.exe" | "rclone.exe" | "bclone" | "rclone") {
-                let mut out = std::fs::File::create(&dest_for_extract).map_err(|e| {
-                    format!(
-                        "Criar {} (feche montagens ativas se estiver em uso): {e}",
-                        dest_for_extract.display()
-                    )
-                })?;
-                std::io::copy(&mut entry, &mut out)
-                    .map_err(|e| format!("Extrair rclone TeraBox: {e}"))?;
-                extracted = true;
-                break;
-            }
-        }
-        if !extracted {
-            return Err("Executável do rclone não encontrado no zip.".to_string());
-        }
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let _ = std::fs::set_permissions(
-                &dest_for_extract,
-                std::fs::Permissions::from_mode(0o755),
-            );
-        }
-        Ok(())
-    })
-    .await
-    .map_err(|e| format!("Falha ao extrair rclone TeraBox: {e}"))??;
-    let _ = std::fs::remove_file(&zip_path);
+    if let Some(parent) = dest.parent() {
+        tokio::fs::create_dir_all(parent)
+            .await
+            .map_err(|e| format!("Criar {}: {e}", parent.display()))?;
+    }
+    let file_name = if cfg!(windows) { "rclone.exe" } else { "rclone" };
+    let build_dir = std::env::temp_dir().join(format!(
+        "rdrive-rclone-build-{}",
+        std::process::id()
+    ));
+    tokio::fs::create_dir_all(&build_dir)
+        .await
+        .map_err(|e| format!("Criar {}: {e}", build_dir.display()))?;
+    let built = build_dir.join(file_name);
 
-    // Validate what we downloaded.
-    let version = Command::new(&dest)
+    let ldflags = "-s -X github.com/rclone/rclone/fs.Version=v1.76.1-rdrive-terabox";
+    let mut cmd = Command::new(&go);
+    cmd.current_dir(&src)
+        .arg("build")
+        .arg("-trimpath")
+        .arg("-ldflags")
+        .arg(ldflags)
+        .arg("-o")
+        .arg(&built);
+    if cfg!(windows) {
+        cmd.arg("-tags").arg("cmount");
+        cmd.env("CGO_ENABLED", "0");
+    } else if cfg!(target_os = "macos") {
+        cmd.arg("-tags").arg("cmount");
+    }
+    cmd.arg(".")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let output = cmd
+        .output()
+        .await
+        .map_err(|e| format!("Falha ao executar o Go para compilar o rclone TeraBox: {e}"))?;
+    if !output.status.success() {
+        let _ = tokio::fs::remove_dir_all(&build_dir).await;
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let detail = if !stderr.trim().is_empty() {
+            stderr.trim()
+        } else {
+            stdout.trim()
+        };
+        let detail: String = detail
+            .chars()
+            .rev()
+            .take(1200)
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+            .collect();
+        return Err(format!("Falha ao compilar o rclone TeraBox: {detail}"));
+    }
+
+    let version = Command::new(&built)
         .arg("version")
         .output()
         .await
-        .map_err(|e| format!("Falha ao executar rclone TeraBox: {e}"))?;
+        .map_err(|e| format!("Falha ao executar o rclone compilado: {e}"))?;
     if !version.status.success() {
-        return Err("O rclone TeraBox descarregado não arrancou corretamente.".to_string());
+        let _ = tokio::fs::remove_dir_all(&build_dir).await;
+        return Err("O rclone compilado não arrancou corretamente.".to_string());
     }
     let version_line = String::from_utf8_lossy(&version.stdout)
         .lines()
@@ -249,11 +252,11 @@ pub async fn install_terabox_rclone() -> Result<String, String> {
         .unwrap_or("rclone")
         .trim()
         .to_string();
-    let providers = Command::new(&dest)
+    let providers = Command::new(&built)
         .args(["config", "providers"])
         .output()
         .await
-        .map_err(|e| format!("Falha ao validar backend TeraBox: {e}"))?;
+        .map_err(|e| format!("Falha ao validar o backend TeraBox compilado: {e}"))?;
     let has_terabox = serde_json::from_slice::<serde_json::Value>(&providers.stdout)
         .ok()
         .and_then(|v| v.as_array().cloned())
@@ -263,10 +266,35 @@ pub async fn install_terabox_rclone() -> Result<String, String> {
         })
         .unwrap_or(false);
     if !has_terabox {
-        return Err("O binário descarregado não contém o backend TeraBox.".to_string());
+        let _ = tokio::fs::remove_dir_all(&build_dir).await;
+        return Err("O binário compilado não contém o backend TeraBox.".to_string());
     }
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = tokio::fs::set_permissions(
+            &built,
+            std::fs::Permissions::from_mode(0o755),
+        )
+        .await;
+    }
+    if dest.exists() {
+        tokio::fs::remove_file(&dest).await.map_err(|e| {
+            format!(
+                "Substituir {} (feche montagens ativas se estiver em uso): {e}",
+                dest.display()
+            )
+        })?;
+    }
+    if tokio::fs::rename(&built, &dest).await.is_err() {
+        tokio::fs::copy(&built, &dest)
+            .await
+            .map_err(|e| format!("Instalar {}: {e}", dest.display()))?;
+    }
+    let _ = tokio::fs::remove_dir_all(&build_dir).await;
     Ok(format!(
-        "Suporte TeraBox instalado ({version_line})."
+        "Suporte TeraBox compilado e instalado ({version_line})."
     ))
 }
 

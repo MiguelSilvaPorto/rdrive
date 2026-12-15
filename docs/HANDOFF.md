@@ -16,7 +16,7 @@ Estado do projeto e notas tÃ©cnicas. Ver `CHANGELOG.md` para o histÃ³rico.
 - Explorador: `rdrive-explorer`. Fast-path da pasta montada sÃ³ para categoria Meu Drive na raiz, com `spawn_blocking` + timeout de 4s; caso contrÃ¡rio `rclone lsjson` em streaming. Recentes/Lixeira usam `rclone backend query` (nunca o mount) com timeout de 25s.
 - Tray/atalho global/ciclo de vida em `rdrive-app/src/app.rs`. Fechar a janela esconde para o tray; Â«SairÂ» no menu do tray desmonta tudo e interrompe transferÃªncias.
 
-- TeraBox: nÃ£o existe no rclone oficial; `rdrive-platform::install_terabox_rclone` descarrega o fork `bclone` (backend `terabox`) para `%LOCALAPPDATA%\rdrive\bin\rclone.exe` e `rdrive_rclone::rclone_bin()` passa a preferi-lo em todos os comandos. O remote usa a opÃ§Ã£o `cookie` (extraÃ­da pela extensÃ£o `extensions/terabox-cookie`); `UiAction::UpdateTeraBoxCookie` atualiza o cookie diretamente no `rclone.conf` sem `rclone config update`. Ver `docs/TERABOX.md`.
+- TeraBox: não existe no rclone oficial; `rdrive-platform::install_terabox_rclone` compila o código vendorizado em `vendor/rclone-terabox` (rclone oficial v1.76.1 + backend `terabox` do PR #8508, licença MIT) com o Go local e instala o binário em `%LOCALAPPDATA%\rdrive\bin\rclone.exe`; `rdrive_rclone::rclone_bin()` prefere esse binário em todos os comandos. O remote usa a opção `cookie` (extraída pela extensão `extensions/terabox-cookie`); `UiAction::UpdateTeraBoxCookie` atualiza o cookie diretamente no `rclone.conf` sem `rclone config update`. Ver `docs/TERABOX.md`.
 
 ## Desenvolvimento
 

@@ -3,4 +3,5 @@ scripts/* linguist-documentation
 assets/** linguist-documentation
 docs/** linguist-documentation
 extensions/** linguist-documentation
+vendor/** linguist-vendored
 Cargo.lock linguist-generated
