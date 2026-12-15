@@ -11,6 +11,7 @@ pub mod events;
 pub mod models;
 
 pub use actions::{PathTarget, UiAction};
+pub use models::StorageUsageItem;
 pub use cache_dto::{
     CacheEntryInfo, CacheProvenance, CacheSnapshot, RemoteCacheUsage, VfsCacheInfo,
 };

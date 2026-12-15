@@ -939,49 +939,55 @@ pub fn draw(ctx: &egui::Context, vm: &mut ViewModel, actions: &mut Vec<UiAction>
     // About / storage
     // ------------------------------------------------------------------
     let mut close_about = false;
-    if let Some(storage) = vm.about_modal.as_ref() {
+    let about_data = vm
+        .about_modal
+        .as_ref()
+        .map(|m| (m.remote.clone(), m.loading, m.about.clone(), m.provenance));
+    if let Some((remote, about_loading, about, provenance)) = about_data {
         let mut open = true;
+        let storage_view = vm.storage_view.clone();
+        let vfs_usage = vm
+            .cache
+            .vfs
+            .remotes
+            .iter()
+            .find(|r| r.remote == remote)
+            .cloned();
+        let mut pending_nav: Option<Vec<String>> = None;
+        let mut refresh_force = false;
+
         modal(
             ctx,
             "about-storage",
-            format!("Armazenamento - {}", storage.remote),
-            400.0,
+            format!("Armazenamento — {remote}"),
+            530.0,
             Some(&mut open),
             |ui| {
-                ui.set_max_width(400.0);
-                if storage.loading {
+                ui.set_max_width(530.0);
+                if about_loading {
                     ui.horizontal(|ui| {
                         ui.spinner();
                         ui.label("A consultar armazenamento...");
                     });
                 }
-                if let Some(about) = &storage.about {
-                    ui.label(format!(
-                        "Total: {}",
-                        about
-                            .total
-                            .map(|v| format_bytes(v.max(0) as u64))
-                            .unwrap_or_else(|| "—".to_string())
-                    ));
-                    ui.label(format!(
-                        "Usado: {}",
-                        about
-                            .used
-                            .map(|v| format_bytes(v.max(0) as u64))
-                            .unwrap_or_else(|| "—".to_string())
-                    ));
-                    ui.label(format!(
-                        "Livre: {}",
-                        about
-                            .free
-                            .map(|v| format_bytes(v.max(0) as u64))
-                            .unwrap_or_else(|| "—".to_string())
-                    ));
+                if let Some(about) = &about {
+                    ui.horizontal_wrapped(|ui| {
+                        let fmt = |v: Option<i64>| {
+                            v.map(|v| format_bytes(v.max(0) as u64))
+                                .unwrap_or_else(|| "—".to_string())
+                        };
+                        ui.label(RichText::new(format!("Total: {}", fmt(about.total))).strong());
+                        ui.label("·");
+                        ui.label(RichText::new(format!("Usado: {}", fmt(about.used))).strong());
+                        ui.label("·");
+                        ui.label(format!("Livre: {}", fmt(about.free)));
+                    });
                     if let Some(total) = about.total.filter(|t| *t > 0) {
-                        let frac = (about.used.unwrap_or(0).max(0) as f32 / total as f32).clamp(0.0, 1.0);
+                        let frac = (about.used.unwrap_or(0).max(0) as f32 / total as f32)
+                            .clamp(0.0, 1.0);
                         ui.add(egui::ProgressBar::new(frac).show_percentage());
                     }
-                    if let Some(prov) = storage.provenance {
+                    if let Some(prov) = provenance {
                         ui.label(
                             RichText::new(format!("Origem: {}", prov.label()))
                                 .small()
@@ -989,7 +995,208 @@ pub fn draw(ctx: &egui::Context, vm: &mut ViewModel, actions: &mut Vec<UiAction>
                         );
                     }
                 }
-            });
+                if let Some(u) = &vfs_usage {
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            RichText::new(ph::DATABASE)
+                                .size(13.0)
+                                .color(theme::muted_color(dark)),
+                        );
+                        ui.label(
+                            RichText::new(format!(
+                                "Cache local (VFS): {} em {} ficheiro(s)",
+                                format_bytes(u.bytes),
+                                u.files
+                            ))
+                            .small()
+                            .color(theme::muted_color(dark)),
+                        );
+                    });
+                }
+
+                ui.add_space(4.0);
+                ui.separator();
+                ui.add_space(2.0);
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(RichText::new("O que está a ocupar espaço").strong().size(14.0));
+                    if button(
+                        ui,
+                        format!("{}  Atualizar", ph::ARROW_CLOCKWISE),
+                        BtnKind::Secondary,
+                    )
+                    .clicked()
+                    {
+                        refresh_force = true;
+                    }
+                    if storage_view.loading {
+                        ui.spinner();
+                        ui.label(
+                            RichText::new("A calcular tamanhos...")
+                                .small()
+                                .color(theme::muted_color(dark)),
+                        );
+                    }
+                });
+                ui.label(
+                    RichText::new("Tamanhos das pastas calculados progressivamente e guardados em cache; clique numa pasta para entrar.")
+                        .small()
+                        .color(theme::muted_color(dark)),
+                );
+                ui.add_space(2.0);
+
+                // Breadcrumb
+                ui.horizontal_wrapped(|ui| {
+                    if button_enabled(
+                        ui,
+                        format!("{}  Subir", ph::ARROW_UP),
+                        BtnKind::Secondary,
+                        !storage_view.path.is_empty(),
+                    )
+                    .clicked()
+                    {
+                        let mut p = storage_view.path.clone();
+                        p.pop();
+                        pending_nav = Some(p);
+                    }
+                    if ui
+                        .selectable_label(
+                            storage_view.path.is_empty(),
+                            format!("{remote}:"),
+                        )
+                        .clicked()
+                    {
+                        pending_nav = Some(Vec::new());
+                    }
+                    for (i, seg) in storage_view.path.iter().enumerate() {
+                        ui.label(RichText::new("/").color(theme::muted_color(dark)));
+                        let last = i + 1 == storage_view.path.len();
+                        if ui.selectable_label(last, seg).clicked() && !last {
+                            pending_nav = Some(storage_view.path[..=i].to_vec());
+                        }
+                    }
+                });
+
+                if let Some(err) = &storage_view.error {
+                    ui.label(
+                        RichText::new(format!("Erro: {err}")).color(theme::danger_color(dark)),
+                    );
+                }
+
+                let mut items = storage_view.items.clone();
+                items.sort_by(|a, b| {
+                    b.bytes
+                        .unwrap_or(0)
+                        .cmp(&a.bytes.unwrap_or(0))
+                        .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+                });
+                let used_bytes = about
+                    .as_ref()
+                    .and_then(|a| a.used)
+                    .filter(|u| *u > 0)
+                    .map(|u| u as f64)
+                    .unwrap_or_else(|| {
+                        items
+                            .iter()
+                            .filter_map(|i| i.bytes)
+                            .map(|b| b as f64)
+                            .sum::<f64>()
+                            .max(1.0)
+                    });
+
+                ui.add_space(2.0);
+                if items.is_empty() && !storage_view.loading && storage_view.error.is_none() {
+                    ui.label(
+                        RichText::new("Sem itens para analisar nesta pasta.")
+                            .small()
+                            .color(theme::muted_color(dark)),
+                    );
+                }
+                egui::ScrollArea::vertical()
+                    .max_height(270.0)
+                    .auto_shrink([false, true])
+                    .show(ui, |ui| {
+                        for item in items {
+                            let name_text = truncate_to_width(ui, &item.name, 13.0, 300.0);
+                            ui.horizontal(|ui| {
+                                ui.label(
+                                    RichText::new(if item.is_dir {
+                                        ph::FOLDER
+                                    } else {
+                                        ph::FILE
+                                    })
+                                    .size(15.0)
+                                    .color(if item.is_dir {
+                                        theme::accent()
+                                    } else {
+                                        theme::muted_color(dark)
+                                    }),
+                                );
+                                if item.is_dir {
+                                    if ui
+                                        .selectable_label(false, name_text)
+                                        .on_hover_text("Abrir pasta")
+                                        .clicked()
+                                    {
+                                        let mut p = storage_view.path.clone();
+                                        p.push(item.name.clone());
+                                        pending_nav = Some(p);
+                                    }
+                                } else {
+                                    ui.label(name_text);
+                                }
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        if item.pending {
+                                            ui.spinner();
+                                            ui.label(
+                                                RichText::new("a calcular...")
+                                                    .small()
+                                                    .color(theme::muted_color(dark)),
+                                            );
+                                        } else if let Some(bytes) = item.bytes {
+                                            let pct = (bytes as f64 / used_bytes * 100.0)
+                                                .clamp(0.0, 100.0);
+                                            ui.label(
+                                                RichText::new(format!(
+                                                    "{} · {:.1}%",
+                                                    format_bytes(bytes),
+                                                    pct
+                                                ))
+                                                .small(),
+                                            );
+                                        } else {
+                                            ui.label(
+                                                RichText::new("—")
+                                                    .small()
+                                                    .color(theme::muted_color(dark)),
+                                            );
+                                        }
+                                    },
+                                );
+                            });
+                            if let Some(bytes) = item.bytes {
+                                let frac = (bytes as f64 / used_bytes).clamp(0.0, 1.0) as f32;
+                                ui.add(
+                                    egui::ProgressBar::new(frac)
+                                        .desired_height(6.0)
+                                        .desired_width(ui.available_width()),
+                                );
+                            }
+                            ui.add_space(3.0);
+                        }
+                    });
+            },
+        );
+        if let Some(path) = pending_nav {
+            if let Some(action) = vm.navigate_storage(path, false) {
+                actions.push(action);
+            }
+        } else if refresh_force {
+            if let Some(action) = vm.navigate_storage(storage_view.path.clone(), true) {
+                actions.push(action);
+            }
+        }
         if !open {
             close_about = true;
         }

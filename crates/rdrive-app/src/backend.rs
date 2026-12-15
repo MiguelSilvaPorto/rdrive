@@ -341,6 +341,17 @@ async fn handle_action(backend: Arc<Backend>, action: UiAction) {
                 Err(e) => backend.send_error(e),
             }
         }
+        UiAction::AnalyzeStorage {
+            request_id,
+            remote,
+            path,
+            force,
+        } => {
+            backend
+                .explorer
+                .analyze_storage(request_id, remote, path, force, backend.tx.clone())
+                .await;
+        }
         UiAction::RefreshAbout { remote } => {
             let (about, provenance) = backend.explorer.get_about(&remote, true).await;
             let _ = backend.tx.send(BackendEvent::About {

@@ -1075,6 +1075,21 @@ pub async fn list_cloud_files(
     Ok(entries)
 }
 
+/// Returns the recursive total size in bytes of a folder (`rclone size`).
+pub async fn size_path(remote: &str, path: &str) -> Result<u64, String> {
+    let target = target(remote, path);
+    let out = run_rclone(&["size", &target, "--json"]).await?;
+    let trimmed = out.trim();
+    let json_start = trimmed.find('{').unwrap_or(0);
+    #[derive(serde::Deserialize)]
+    struct RawSize {
+        bytes: u64,
+    }
+    let raw: RawSize = serde_json::from_str(&trimmed[json_start..])
+        .map_err(|e| format!("Falha ao interpretar tamanho de '{path}': {e}"))?;
+    Ok(raw.bytes)
+}
+
 /// Streams a folder listing line by line from `rclone lsjson`.
 pub async fn lsjson_stream(
     remote: &str,

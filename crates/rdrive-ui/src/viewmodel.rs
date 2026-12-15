@@ -1,7 +1,7 @@
 use rdrive_core::{
     AppSettings, BackendEvent, CacheProvenance, CacheSnapshot, CloudCategory, CloudEntry,
-    CloudProvider, FilePreview, MountSettings, RemoteAbout, RemoteDrive, SystemStatus, ToastKind,
-    TransferJob, UiAction,
+    CloudProvider, FilePreview, MountSettings, RemoteAbout, RemoteDrive, StorageUsageItem,
+    SystemStatus, ToastKind, TransferJob, UiAction,
 };
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
@@ -158,6 +158,16 @@ pub struct AboutModal {
     pub provenance: Option<CacheProvenance>,
 }
 
+#[derive(Default, Clone)]
+pub struct StorageView {
+    pub request_id: Option<String>,
+    pub remote: Option<String>,
+    pub path: Vec<String>,
+    pub items: Vec<StorageUsageItem>,
+    pub loading: bool,
+    pub error: Option<String>,
+}
+
 #[derive(Debug, Clone)]
 pub struct TransferForm {
     pub remote: String,
@@ -188,6 +198,7 @@ pub struct ViewModel {
     pub cache: CacheSnapshot,
     pub toasts: Vec<Toast>,
     pub about_map: HashMap<String, RemoteAbout>,
+    pub storage_view: StorageView,
 
     pub mount_modal: Option<MountDraft>,
     pub new_cloud: Option<NewCloudDraft>,
@@ -227,6 +238,7 @@ impl ViewModel {
             cache: CacheSnapshot::default(),
             toasts: Vec::new(),
             about_map: HashMap::new(),
+            storage_view: StorageView::default(),
             mount_modal: None,
             new_cloud: None,
             new_folder_name: None,
@@ -267,6 +279,42 @@ impl ViewModel {
     pub fn prune_toasts(&mut self) {
         self.toasts
             .retain(|t| t.born.elapsed() < Duration::from_secs(6));
+    }
+
+    /// Opens the storage breakdown at the remote root and returns the action
+    /// to request the analysis.
+    pub fn begin_storage_view(&mut self, remote: &str) -> UiAction {
+        let request_id = self.next_id();
+        self.storage_view = StorageView {
+            request_id: Some(request_id.clone()),
+            remote: Some(remote.to_string()),
+            path: Vec::new(),
+            items: Vec::new(),
+            loading: true,
+            error: None,
+        };
+        UiAction::AnalyzeStorage {
+            request_id,
+            remote: remote.to_string(),
+            path: String::new(),
+            force: false,
+        }
+    }
+
+    pub fn navigate_storage(&mut self, path: Vec<String>, force: bool) -> Option<UiAction> {
+        let remote = self.storage_view.remote.clone()?;
+        let request_id = self.next_id();
+        self.storage_view.request_id = Some(request_id.clone());
+        self.storage_view.path = path.clone();
+        self.storage_view.items.clear();
+        self.storage_view.loading = true;
+        self.storage_view.error = None;
+        Some(UiAction::AnalyzeStorage {
+            request_id,
+            remote,
+            path: path.join("/"),
+            force,
+        })
     }
 
     pub fn selected_remote(&self) -> Option<&RemoteDrive> {
@@ -461,6 +509,36 @@ impl ViewModel {
             BackendEvent::CacheSnapshot(snapshot) => {
                 self.vfs_scanning = false;
                 self.cache = snapshot;
+            }
+            BackendEvent::StorageItem {
+                request_id,
+                remote: _,
+                path: _,
+                item,
+            } => {
+                if self.storage_view.request_id.as_deref() == Some(request_id.as_str()) {
+                    if let Some(existing) =
+                        self.storage_view.items.iter_mut().find(|i| i.path == item.path)
+                    {
+                        *existing = item;
+                    } else {
+                        self.storage_view.items.push(item);
+                    }
+                }
+            }
+            BackendEvent::StorageAnalysisDone {
+                request_id,
+                remote: _,
+                path: _,
+                error,
+            } => {
+                if self.storage_view.request_id.as_deref() == Some(request_id.as_str()) {
+                    self.storage_view.loading = false;
+                    if let Some(err) = error {
+                        self.storage_view.error = Some(err.clone());
+                        self.toast(ToastKind::Error, err);
+                    }
+                }
             }
             BackendEvent::ExplorerRefresh { remote } => {
                 if self.explorer.remote.as_deref() == Some(remote.as_str())

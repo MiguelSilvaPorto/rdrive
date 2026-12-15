@@ -19,6 +19,11 @@ pub enum CacheKey {
         remote: String,
         path: String,
     },
+    /// Cached recursive size of a folder (for the storage breakdown).
+    StorageSize {
+        remote: String,
+        path: String,
+    },
 }
 
 impl CacheKey {
@@ -45,12 +50,20 @@ impl CacheKey {
         }
     }
 
+    pub fn storage_size(remote: impl Into<String>, path: impl Into<String>) -> Self {
+        Self::StorageSize {
+            remote: remote.into(),
+            path: normalize_path(&path.into()),
+        }
+    }
+
     pub fn remote(&self) -> &str {
         match self {
             Self::Listing { remote, .. }
             | Self::About { remote }
             | Self::SharedDrives { remote }
-            | Self::Preview { remote, .. } => remote,
+            | Self::Preview { remote, .. }
+            | Self::StorageSize { remote, .. } => remote,
         }
     }
 
@@ -60,6 +73,7 @@ impl CacheKey {
             Self::About { .. } => "about",
             Self::SharedDrives { .. } => "shared_drives",
             Self::Preview { .. } => "preview",
+            Self::StorageSize { .. } => "storage_size",
         }
     }
 
@@ -77,6 +91,9 @@ impl CacheKey {
             Self::About { remote } => format!("about:{remote}"),
             Self::SharedDrives { remote } => format!("shared_drives:{remote}"),
             Self::Preview { remote, path } => format!("preview:{remote}:{path}"),
+            Self::StorageSize { remote, path } => {
+                format!("storage_size:{remote}:{}", if path.is_empty() { "/" } else { path })
+            }
         }
     }
 }

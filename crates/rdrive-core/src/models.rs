@@ -263,6 +263,18 @@ pub struct FilePreview {
     pub size: i64,
 }
 
+/// One entry in the storage usage breakdown (folder size or file size).
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct StorageUsageItem {
+    pub name: String,
+    /// Path relative to the remote root.
+    pub path: String,
+    pub is_dir: bool,
+    pub bytes: Option<u64>,
+    /// True while a folder's total size is still being calculated.
+    pub pending: bool,
+}
+
 // ---------------------------------------------------------------------------
 // Transfers
 // ---------------------------------------------------------------------------

@@ -37,6 +37,12 @@ pub enum UiAction {
     RefreshAbout {
         remote: String,
     },
+    AnalyzeStorage {
+        request_id: String,
+        remote: String,
+        path: String,
+        force: bool,
+    },
     InstallRclone,
     LoadExplorer {
         request_id: String,

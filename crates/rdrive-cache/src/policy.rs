@@ -41,5 +41,9 @@ pub fn policy_for(key: &CacheKey) -> CachePolicy {
         CacheKey::About { .. } => CachePolicy::ttl_secs(60),
         CacheKey::SharedDrives { .. } => CachePolicy::ttl_secs(300),
         CacheKey::Preview { .. } => CachePolicy::ttl_secs(300),
+        // Storage breakdown scans are expensive: keep folder sizes cached so
+        // reopening/revisiting a folder is instant and scanning happens
+        // gradually/incrementally.
+        CacheKey::StorageSize { .. } => CachePolicy::ttl_secs(600),
     }
 }

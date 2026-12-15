@@ -8,7 +8,7 @@ use rdrive_cache::rules::after_cloud_mutation;
 use rdrive_cache::{policy_for, CacheKey, CacheManager, Lookup};
 use rdrive_core::{
     BackendEvent, CacheProvenance, CloudCategory, CloudEntry, FilePreview, PathTarget,
-    RemoteAbout, TransferJob,
+    RemoteAbout, StorageUsageItem, TransferJob,
 };
 use rdrive_mount::MountManager;
 use std::path::PathBuf;
@@ -349,6 +349,143 @@ impl Explorer {
 
     pub async fn share_link(&self, remote: &str, path: &str) -> Result<String, String> {
         rdrive_rclone::create_share_link(remote, path).await
+    }
+
+    /// Progressive storage breakdown for a folder: lists its children,
+    /// returns cached folder sizes instantly and computes missing folder sizes
+    /// with limited concurrency, caching each result as it arrives.
+    pub async fn analyze_storage(
+        self: &Arc<Self>,
+        request_id: String,
+        remote: String,
+        path: String,
+        force_refresh: bool,
+        tx: UnboundedSender<BackendEvent>,
+    ) {
+        let parent = path.trim_matches('/').to_string();
+        let entries = match rdrive_rclone::list_cloud_files(&remote, &parent, CloudCategory::MyDrive)
+            .await
+        {
+            Ok(e) => e,
+            Err(e) => {
+                let _ = tx.send(BackendEvent::StorageAnalysisDone {
+                    request_id,
+                    remote,
+                    path: parent,
+                    error: Some(e),
+                });
+                return;
+            }
+        };
+
+        let mut pending_dirs: Vec<(String, CacheKey, rdrive_cache::CachePolicy, String)> =
+            Vec::new();
+        for entry in entries {
+            let full_path = if parent.is_empty() {
+                entry.name.clone()
+            } else {
+                format!("{parent}/{}", entry.name)
+            };
+            if entry.is_dir {
+                let key = CacheKey::storage_size(&remote, &full_path);
+                let policy = policy_for(&key);
+                match self.cache.lookup::<u64>(&key, force_refresh) {
+                    Lookup::Fresh { value, .. } | Lookup::Stale { value, .. } => {
+                        let _ = tx.send(BackendEvent::StorageItem {
+                            request_id: request_id.clone(),
+                            remote: remote.clone(),
+                            path: parent.clone(),
+                            item: StorageUsageItem {
+                                name: entry.name,
+                                path: full_path,
+                                is_dir: true,
+                                bytes: Some(value),
+                                pending: false,
+                            },
+                        });
+                    }
+                    Lookup::Missing => {
+                        let _ = tx.send(BackendEvent::StorageItem {
+                            request_id: request_id.clone(),
+                            remote: remote.clone(),
+                            path: parent.clone(),
+                            item: StorageUsageItem {
+                                name: entry.name.clone(),
+                                path: full_path.clone(),
+                                is_dir: true,
+                                bytes: None,
+                                pending: true,
+                            },
+                        });
+                        pending_dirs.push((entry.name, key, policy, full_path));
+                    }
+                }
+            } else {
+                let _ = tx.send(BackendEvent::StorageItem {
+                    request_id: request_id.clone(),
+                    remote: remote.clone(),
+                    path: parent.clone(),
+                    item: StorageUsageItem {
+                        name: entry.name,
+                        path: full_path,
+                        is_dir: false,
+                        bytes: Some(entry.size.max(0) as u64),
+                        pending: false,
+                    },
+                });
+            }
+        }
+
+        let semaphore = Arc::new(tokio::sync::Semaphore::new(3));
+        let mut handles = Vec::new();
+        for (name, key, policy, full_path) in pending_dirs {
+            let semaphore = Arc::clone(&semaphore);
+            let cache = Arc::clone(&self.cache);
+            let tx = tx.clone();
+            let remote = remote.clone();
+            let request_id = request_id.clone();
+            let parent = parent.clone();
+            handles.push(tokio::spawn(async move {
+                let Ok(_permit) = semaphore.acquire_owned().await else {
+                    return;
+                };
+                let (bytes, pending) = match rdrive_rclone::size_path(&remote, &full_path).await {
+                    Ok(bytes) => {
+                        cache.store(key, &bytes, policy);
+                        (Some(bytes), false)
+                    }
+                    Err(e) => {
+                        tracing::warn!("Falha ao calcular tamanho de '{full_path}': {e}");
+                        (None, false)
+                    }
+                };
+                let _ = tx.send(BackendEvent::StorageItem {
+                    request_id,
+                    remote,
+                    path: parent,
+                    item: StorageUsageItem {
+                        name,
+                        path: full_path,
+                        is_dir: true,
+                        bytes,
+                        pending,
+                    },
+                });
+            }));
+        }
+
+        let tx_done = tx.clone();
+        tokio::spawn(async move {
+            for handle in handles {
+                let _ = handle.await;
+            }
+            let _ = tx_done.send(BackendEvent::StorageAnalysisDone {
+                request_id,
+                remote,
+                path: parent,
+                error: None,
+            });
+        });
     }
 
     pub async fn preview_file(

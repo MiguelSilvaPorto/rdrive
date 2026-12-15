@@ -1,6 +1,7 @@
 use crate::cache_dto::{CacheProvenance, CacheSnapshot};
 use crate::models::{
-    CloudEntry, CloudProvider, FilePreview, RemoteAbout, RemoteDrive, SystemStatus, TransferJob,
+    CloudEntry, CloudProvider, FilePreview, RemoteAbout, RemoteDrive, StorageUsageItem,
+    SystemStatus, TransferJob,
 };
 use serde::{Deserialize, Serialize};
 
@@ -48,6 +49,19 @@ pub enum BackendEvent {
         result: Result<String, String>,
     },
     CacheSnapshot(CacheSnapshot),
+    /// Incremental storage breakdown item (upserted by `item.path`).
+    StorageItem {
+        request_id: String,
+        remote: String,
+        path: String,
+        item: StorageUsageItem,
+    },
+    StorageAnalysisDone {
+        request_id: String,
+        remote: String,
+        path: String,
+        error: Option<String>,
+    },
     /// A cloud mutation succeeded: the explorer should reload this remote.
     ExplorerRefresh {
         remote: String,

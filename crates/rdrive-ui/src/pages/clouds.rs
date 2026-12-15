@@ -463,6 +463,8 @@ fn draw_remote_card(
                 actions.push(UiAction::RefreshAbout {
                     remote: remote.name.clone(),
                 });
+                let analyze = vm.begin_storage_view(&remote.name);
+                actions.push(analyze);
             }
             if button(
                 ui,
