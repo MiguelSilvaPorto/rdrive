@@ -1,0 +1,26 @@
+[package]
+name = "rdrive-app"
+version.workspace = true
+edition.workspace = true
+
+[[bin]]
+name = "rdrive-app"
+path = "src/main.rs"
+
+[dependencies]
+rdrive-core.workspace = true
+rdrive-config.workspace = true
+rdrive-cache.workspace = true
+rdrive-rclone.workspace = true
+rdrive-mount.workspace = true
+rdrive-transfers.workspace = true
+rdrive-explorer.workspace = true
+rdrive-platform.workspace = true
+rdrive-ui.workspace = true
+eframe.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+tray-icon.workspace = true
+muda.workspace = true
+global-hotkey.workspace = true

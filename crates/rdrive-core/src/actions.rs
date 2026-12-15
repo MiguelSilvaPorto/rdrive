@@ -1,0 +1,115 @@
+use crate::models::{AppSettings, CloudCategory, MountSettings};
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PathTarget {
+    pub path: String,
+    pub is_dir: bool,
+}
+
+/// Everything the UI can ask the backend to do.
+#[derive(Debug, Clone)]
+pub enum UiAction {
+    RefreshEnvironment,
+    RefreshRemotes,
+    RefreshProviders,
+    RefreshAll,
+    CreateRemote {
+        name: String,
+        provider: String,
+    },
+    DeleteRemote {
+        remote: String,
+    },
+    MountRemote {
+        remote: String,
+        settings: MountSettings,
+    },
+    UnmountRemote {
+        remote: String,
+    },
+    RefreshAbout {
+        remote: String,
+    },
+    InstallRclone,
+    LoadExplorer {
+        request_id: String,
+        remote: String,
+        path: String,
+        category: CloudCategory,
+        force: bool,
+    },
+    RefreshTransfers,
+    StartTransfer {
+        remote: String,
+        direction: String,
+        source: String,
+        dest: String,
+        job_id: Option<String>,
+    },
+    PauseTransfer {
+        job_id: String,
+    },
+    CancelTransfer {
+        job_id: String,
+    },
+    CreateFolder {
+        remote: String,
+        path: String,
+    },
+    DeletePaths {
+        remote: String,
+        targets: Vec<PathTarget>,
+    },
+    TransferPath {
+        remote: String,
+        source: String,
+        destination: String,
+        is_dir: bool,
+        move_instead: bool,
+    },
+    DownloadFile {
+        remote: String,
+        path: String,
+    },
+    PreviewFile {
+        request_id: String,
+        remote: String,
+        path: String,
+    },
+    ShareLink {
+        request_id: String,
+        remote: String,
+        path: String,
+    },
+    EmptyTrash {
+        remote: String,
+    },
+    UntrashPaths {
+        remote: String,
+        paths: Vec<String>,
+    },
+    RefreshCache,
+    ScanVfsCache,
+    ClearMetadataCache,
+    ClearVfsCache {
+        remote: Option<String>,
+    },
+    SaveSettings {
+        settings: AppSettings,
+    },
+    SaveMountSettings {
+        remote: String,
+        settings: MountSettings,
+    },
+    SetAutostart {
+        enabled: bool,
+    },
+    UpdateTrayStatus {
+        text: String,
+    },
+    OpenUrl {
+        url: String,
+    },
+    Quit,
+}

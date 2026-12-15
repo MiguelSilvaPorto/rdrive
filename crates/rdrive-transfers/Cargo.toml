@@ -1,0 +1,15 @@
+[package]
+name = "rdrive-transfers"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+rdrive-core.workspace = true
+tokio.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+regex.workspace = true
+uuid.workspace = true
+chrono.workspace = true
+dirs.workspace = true
+sysinfo.workspace = true

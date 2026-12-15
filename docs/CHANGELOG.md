@@ -12,6 +12,13 @@ Notable user-facing changes to **Rdrive** are documented here. The format is bas
 
 ### Added
 
+- **Reescrita 100% Rust (workspace de crates)**: removida a dependência de Tauri/React/TypeScript/Vite/Node; interface nativa em `eframe`/`egui` no crate `rdrive-ui` e binário `rdrive-app`.
+- **Arquitetura modular**: crates `rdrive-core`, `rdrive-config`, `rdrive-cache`, `rdrive-rclone`, `rdrive-mount`, `rdrive-transfers`, `rdrive-explorer`, `rdrive-platform`, `rdrive-ui`, `rdrive-app` e `rdrive-dev`.
+- **Crate de cache dedicada (`rdrive-cache`)**: cache de metadados com TTL/stale-while-revalidate, single-flight, evicção LRU, invalidação explícita por mutação e proveniência em cada leitura; configuração, inspeção em disco e limpeza segura do cache VFS do rclone; página «Cache» na UI.
+- **Suporte Windows + Linux**: montagem via WinFsp numa letra de unidade livre no Windows e FUSE no Linux; deteção de backend por SO e instalação do rclone via `winget`/`pkexec`.
+- **Runner de desenvolvimento com hot-swap (`cargo dev`)**: compila em segundo plano mantendo a app aberta e troca instantaneamente para a nova versão quando o build termina.
+- **Tray, atalho global `Shift+Alt+D`, autostart, notificações, temas claro/escuro/sistema** na app nativa.
+
 - **Inicialização do Rdrive em Tauri v2 e Rust**: estrutura do aplicativo desktop configurada com arquitetura leve e alto desempenho utilizando Tauri v2 e motor em Rust com gerenciamento do `rclone`.
 - **Atalho de Inicialização Simplificado**: adição do script `"app": "tauri dev"` ao `package.json`, permitindo iniciar o aplicativo de forma direta com `npm run app`.
 - **Detecção do Ambiente do Sistema**:

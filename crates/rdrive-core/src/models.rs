@@ -1,0 +1,266 @@
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+
+// ---------------------------------------------------------------------------
+// Environment
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct SystemStatus {
+    pub rclone_installed: bool,
+    pub rclone_version: Option<String>,
+    /// Linux: fusermount3/fusermount. Windows: WinFsp.
+    pub fuse_installed: bool,
+    pub winfsp_installed: bool,
+    pub mount_backend: String,
+    pub config_path: String,
+    pub os: String,
+}
+
+// ---------------------------------------------------------------------------
+// Remotes / providers
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct RemoteDrive {
+    pub name: String,
+    pub r#type: String,
+    pub is_mounted: bool,
+    pub mount_point: Option<String>,
+    pub pid: Option<u32>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CloudProvider {
+    pub id: String,
+    pub label: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct RemoteAbout {
+    pub total: Option<i64>,
+    pub used: Option<i64>,
+    pub free: Option<i64>,
+}
+
+// ---------------------------------------------------------------------------
+// Mount settings
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MountSettings {
+    pub custom_mount_point: Option<String>,
+    pub vfs_cache_mode: String,
+    pub read_only: bool,
+    pub vfs_cache_max_size_gb: Option<f64>,
+    pub cache_dir: Option<String>,
+    pub bwlimit_mbps: Option<f64>,
+    pub keep_mounted: bool,
+}
+
+impl Default for MountSettings {
+    fn default() -> Self {
+        Self {
+            custom_mount_point: None,
+            vfs_cache_mode: "full".to_string(),
+            read_only: false,
+            vfs_cache_max_size_gb: None,
+            cache_dir: None,
+            bwlimit_mbps: None,
+            keep_mounted: false,
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// App settings / theme
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum ThemePreference {
+    Light,
+    Dark,
+    #[default]
+    System,
+}
+
+impl ThemePreference {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Light => "Claro",
+            Self::Dark => "Escuro",
+            Self::System => "Sistema",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AppSettings {
+    pub theme: ThemePreference,
+    pub onboarding_done: bool,
+    pub tray_speed: bool,
+    pub autostart: bool,
+    pub mount_settings: HashMap<String, MountSettings>,
+}
+
+impl Default for AppSettings {
+    fn default() -> Self {
+        Self {
+            theme: ThemePreference::System,
+            onboarding_done: false,
+            tray_speed: false,
+            autostart: false,
+            mount_settings: HashMap::new(),
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Explorer
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum CloudCategory {
+    #[default]
+    MyDrive,
+    Shared,
+    SharedWithMe,
+    Recent,
+    Starred,
+    Trash,
+}
+
+impl CloudCategory {
+    pub const ALL: [CloudCategory; 6] = [
+        Self::MyDrive,
+        Self::Shared,
+        Self::SharedWithMe,
+        Self::Recent,
+        Self::Starred,
+        Self::Trash,
+    ];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::MyDrive => "mydrive",
+            Self::Shared => "shared",
+            Self::SharedWithMe => "shared_with_me",
+            Self::Recent => "recent",
+            Self::Starred => "starred",
+            Self::Trash => "trash",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::MyDrive => "Meu Drive",
+            Self::Shared => "Drives partilhados",
+            Self::SharedWithMe => "Partilhados comigo",
+            Self::Recent => "Recentes",
+            Self::Starred => "Com estrela",
+            Self::Trash => "Lixeira",
+        }
+    }
+
+    pub fn from_str_lossy(s: &str) -> Self {
+        match s {
+            "shared" => Self::Shared,
+            "shared_with_me" => Self::SharedWithMe,
+            "recent" => Self::Recent,
+            "starred" => Self::Starred,
+            "trash" => Self::Trash,
+            _ => Self::MyDrive,
+        }
+    }
+}
+
+/// Matches `rclone lsjson` output fields.
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
+pub struct CloudEntry {
+    #[serde(rename = "Name")]
+    pub name: String,
+    #[serde(rename = "Path", default)]
+    pub path: String,
+    #[serde(rename = "Size", default)]
+    pub size: i64,
+    #[serde(rename = "IsDir", default)]
+    pub is_dir: bool,
+    #[serde(rename = "ModTime", default)]
+    pub mod_time: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct SharedDriveEntry {
+    pub id: String,
+    pub name: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct FilePreview {
+    pub name: String,
+    pub is_text: bool,
+    pub content: Option<String>,
+    pub size: i64,
+}
+
+// ---------------------------------------------------------------------------
+// Transfers
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub enum TransferStatus {
+    Running,
+    Paused,
+    Interrupted,
+    Completed,
+    Failed,
+}
+
+impl TransferStatus {
+    pub fn label(&self) -> &'static str {
+        match self {
+            Self::Running => "Em curso",
+            Self::Paused => "Pausada",
+            Self::Interrupted => "Interrompida",
+            Self::Completed => "Concluída",
+            Self::Failed => "Falhou",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TransferJob {
+    pub id: String,
+    pub remote: String,
+    /// "upload" | "download"
+    pub direction: String,
+    pub source: String,
+    pub dest: String,
+    pub status: TransferStatus,
+    pub progress_pct: f32,
+    pub bytes_done: String,
+    pub bytes_total: String,
+    pub speed: String,
+    pub eta: String,
+    pub error: Option<String>,
+    pub created_at: String,
+}
+
+pub fn format_bytes(bytes: u64) -> String {
+    const UNITS: [&str; 5] = ["B", "KB", "MB", "GB", "TB"];
+    let mut value = bytes as f64;
+    let mut unit = 0;
+    while value >= 1024.0 && unit < UNITS.len() - 1 {
+        value /= 1024.0;
+        unit += 1;
+    }
+    if unit == 0 {
+        format!("{} {}", bytes, UNITS[0])
+    } else {
+        format!("{:.1} {}", value, UNITS[unit])
+    }
+}

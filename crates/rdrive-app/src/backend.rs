@@ -1,0 +1,469 @@
+//! Backend wiring: receives `UiAction`s, calls the domain crates and emits
+//! `BackendEvent`s. Keeps no cache of its own (everything goes through
+//! `rdrive-cache`).
+
+use rdrive_cache::{CacheKey, CacheManager, VfsCacheConfig};
+use rdrive_config::ConfigStore;
+use rdrive_core::{
+    AppSettings, BackendEvent, CacheProvenance, MountSettings, PathTarget, ToastKind, UiAction,
+};
+use rdrive_explorer::{Explorer, ExplorerRequest};
+use rdrive_mount::MountManager;
+use rdrive_transfers::TransferManager;
+use std::sync::Arc;
+use std::time::Duration;
+use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
+
+pub struct Backend {
+    pub config: Arc<ConfigStore>,
+    pub cache: Arc<CacheManager>,
+    pub mounts: Arc<MountManager>,
+    pub explorer: Arc<Explorer>,
+    pub transfers: Arc<TransferManager>,
+    pub tx: UnboundedSender<BackendEvent>,
+}
+
+impl Backend {
+    pub fn toast(&self, kind: ToastKind, message: impl Into<String>) {
+        let _ = self.tx.send(BackendEvent::Toast {
+            kind,
+            message: message.into(),
+        });
+    }
+
+    pub fn send_error(&self, message: impl Into<String>) {
+        self.toast(ToastKind::Error, message);
+    }
+
+    pub fn vfs_config_for(settings: &MountSettings) -> VfsCacheConfig {
+        VfsCacheConfig {
+            cache_dir: settings.cache_dir.clone(),
+            mode: settings.vfs_cache_mode.clone(),
+            max_size_gb: settings.vfs_cache_max_size_gb,
+            max_age: "24h".to_string(),
+        }
+    }
+
+    async fn send_snapshot_scan(&self) {
+        let cache = Arc::clone(&self.cache);
+        let _ = tokio::task::spawn_blocking(move || cache.scan_vfs()).await;
+        let _ = self
+            .tx
+            .send(BackendEvent::CacheSnapshot(self.cache.snapshot()));
+    }
+
+    async fn refresh_environment(&self) {
+        let env = rdrive_platform::check_system_environment().await;
+        let _ = self.tx.send(BackendEvent::Environment(env));
+    }
+
+    async fn refresh_remotes(&self) {
+        match rdrive_rclone::list_remotes().await {
+            Ok(mut remotes) => {
+                self.mounts.enrich(&mut remotes);
+                let _ = self.tx.send(BackendEvent::Remotes(remotes));
+            }
+            Err(e) => self.send_error(format!("Não foi possível listar as nuvens: {e}")),
+        }
+    }
+
+    async fn refresh_transfers(&self) {
+        let _ = self.tx.send(BackendEvent::Transfers(self.transfers.list()));
+    }
+
+    pub async fn refresh_all(self: &Arc<Self>) {
+        self.refresh_environment().await;
+        let _ = self
+            .tx
+            .send(BackendEvent::Providers(rdrive_rclone::list_oauth_providers()));
+        self.refresh_remotes().await;
+        self.refresh_transfers().await;
+        self.send_snapshot_scan().await;
+    }
+}
+
+pub fn spawn_backend(
+    runtime: &tokio::runtime::Runtime,
+    mut action_rx: UnboundedReceiver<UiAction>,
+    tx: UnboundedSender<BackendEvent>,
+    config: Arc<ConfigStore>,
+    cache: Arc<CacheManager>,
+    mounts: Arc<MountManager>,
+    explorer: Arc<Explorer>,
+    transfers: Arc<TransferManager>,
+) {
+    let backend = Arc::new(Backend {
+        config,
+        cache,
+        mounts,
+        explorer,
+        transfers,
+        tx,
+    });
+
+    // Initial refresh + periodic self-healing of `keep_mounted` remotes.
+    let start_backend = Arc::clone(&backend);
+    runtime.spawn(async move {
+        start_backend.refresh_all().await;
+    });
+
+    let heal_backend = Arc::clone(&backend);
+    runtime.spawn(async move {
+        let mut ticker = tokio::time::interval(Duration::from_secs(20));
+        ticker.tick().await; // skip immediate tick
+        loop {
+            ticker.tick().await;
+            let settings_snapshot = heal_backend.config.snapshot();
+            let desired: Vec<(String, MountSettings)> = settings_snapshot
+                .mount_settings
+                .iter()
+                .filter(|(_, s)| s.keep_mounted)
+                .map(|(r, s)| (r.clone(), s.clone()))
+                .collect();
+            if desired.is_empty() {
+                continue;
+            }
+            let vfs = Backend::vfs_config_for(&desired[0].1);
+            let results = heal_backend.mounts.heal(&desired, &vfs).await;
+            if results.is_empty() {
+                continue;
+            }
+            for (remote, res) in results {
+                if let Ok(msg) = res {
+                    heal_backend.toast(ToastKind::Success, format!("{remote}: {msg}"));
+                    rdrive_platform::notify(
+                        "Rdrive",
+                        &format!("Nuvem '{remote}' foi remontada automaticamente."),
+                    );
+                }
+            }
+            heal_backend.refresh_remotes().await;
+        }
+    });
+
+    runtime.spawn(async move {
+        while let Some(action) = action_rx.recv().await {
+            let backend = Arc::clone(&backend);
+            tokio::spawn(async move {
+                handle_action(backend, action).await;
+            });
+        }
+    });
+}
+
+async fn handle_action(backend: Arc<Backend>, action: UiAction) {
+    match action {
+        UiAction::RefreshEnvironment => backend.refresh_environment().await,
+        UiAction::RefreshRemotes => backend.refresh_remotes().await,
+        UiAction::RefreshProviders => {
+            let _ = backend
+                .tx
+                .send(BackendEvent::Providers(rdrive_rclone::list_oauth_providers()));
+        }
+        UiAction::RefreshAll => backend.refresh_all().await,
+        UiAction::CreateRemote { name, provider } => {
+            backend.toast(
+                ToastKind::Info,
+                format!("A abrir autorização para '{name}' no navegador..."),
+            );
+            match rdrive_rclone::create_remote_oauth(name.clone(), provider).await {
+                Ok(msg) => {
+                    backend.toast(ToastKind::Success, msg);
+                    backend.refresh_remotes().await;
+                }
+                Err(e) => backend.send_error(e),
+            }
+        }
+        UiAction::DeleteRemote { remote } => {
+            if backend.mounts.mount_point(&remote).is_some() {
+                backend.send_error("Desmonte o drive antes de removê-lo.");
+                return;
+            }
+            match rdrive_rclone::delete_remote(remote.clone()).await {
+                Ok(msg) => {
+                    backend.cache.invalidate_remote(&remote);
+                    backend.toast(ToastKind::Success, msg);
+                    backend.refresh_remotes().await;
+                    let _ = backend
+                        .tx
+                        .send(BackendEvent::CacheSnapshot(backend.cache.snapshot()));
+                }
+                Err(e) => backend.send_error(e),
+            }
+        }
+        UiAction::SaveMountSettings { remote, settings } => {
+            backend.config.set_mount_settings(&remote, settings.clone());
+            backend
+                .cache
+                .update_vfs_config(Backend::vfs_config_for(&settings));
+            backend.toast(
+                ToastKind::Success,
+                format!("Definições de '{remote}' guardadas."),
+            );
+            backend.send_snapshot_scan().await;
+        }
+        UiAction::MountRemote { remote, settings } => {
+            backend.config.set_mount_settings(&remote, settings.clone());
+            let vfs = Backend::vfs_config_for(&settings);
+            backend.cache.update_vfs_config(vfs.clone());
+            match backend.mounts.mount(&remote, &settings, &vfs).await {
+                Ok(msg) => {
+                    backend.toast(ToastKind::Success, msg);
+                    backend.refresh_remotes().await;
+                    backend.send_snapshot_scan().await;
+                }
+                Err(e) => backend.send_error(e),
+            }
+        }
+        UiAction::UnmountRemote { remote } => {
+            match backend.mounts.unmount(&remote).await {
+                Ok(msg) => {
+                    // A manual unmount turns off self-healing for this remote.
+                    let mut settings = backend.config.mount_settings(&remote);
+                    if settings.keep_mounted {
+                        settings.keep_mounted = false;
+                        backend.config.set_mount_settings(&remote, settings);
+                    }
+                    backend.toast(ToastKind::Success, msg);
+                    backend.refresh_remotes().await;
+                    backend.send_snapshot_scan().await;
+                }
+                Err(e) => backend.send_error(e),
+            }
+        }
+        UiAction::RefreshAbout { remote } => {
+            let (about, provenance) = backend.explorer.get_about(&remote, false).await;
+            let _ = backend.tx.send(BackendEvent::About {
+                remote,
+                about,
+                provenance,
+            });
+            let _ = backend
+                .tx
+                .send(BackendEvent::CacheSnapshot(backend.cache.snapshot()));
+        }
+        UiAction::InstallRclone => match rdrive_platform::install_rclone().await {
+            Ok(msg) => {
+                backend.toast(ToastKind::Success, msg);
+                backend.refresh_environment().await;
+                backend.refresh_remotes().await;
+            }
+            Err(e) => backend.send_error(e),
+        },
+        UiAction::LoadExplorer {
+            request_id,
+            remote,
+            path,
+            category,
+            force,
+        } => {
+            let req = ExplorerRequest {
+                request_id,
+                remote,
+                path,
+                category,
+                force_refresh: force,
+            };
+            backend
+                .explorer
+                .load_stream(req, backend.tx.clone())
+                .await;
+            let _ = backend
+                .tx
+                .send(BackendEvent::CacheSnapshot(backend.cache.snapshot()));
+        }
+        UiAction::RefreshTransfers => backend.refresh_transfers().await,
+        UiAction::StartTransfer {
+            remote,
+            direction,
+            source,
+            dest,
+            job_id,
+        } => {
+            match backend
+                .transfers
+                .start(remote, direction, source, dest, job_id)
+                .await
+            {
+                Ok(_) => {
+                    backend.toast(ToastKind::Success, "Transferência iniciada.");
+                    backend.refresh_transfers().await;
+                }
+                Err(e) => backend.send_error(e),
+            }
+        }
+        UiAction::PauseTransfer { job_id } => match backend.transfers.pause(&job_id) {
+            Ok(msg) => backend.toast(ToastKind::Info, msg),
+            Err(e) => backend.send_error(e),
+        },
+        UiAction::CancelTransfer { job_id } => match backend.transfers.cancel(&job_id) {
+            Ok(msg) => backend.toast(ToastKind::Info, msg),
+            Err(e) => backend.send_error(e),
+        },
+        UiAction::CreateFolder { remote, path } => {
+            match backend.explorer.create_folder(&remote, &path).await {
+                Ok(msg) => {
+                    backend.toast(ToastKind::Success, msg);
+                    let _ = backend
+                        .tx
+                        .send(BackendEvent::ExplorerRefresh { remote });
+                }
+                Err(e) => backend.send_error(e),
+            }
+        }
+        UiAction::DeletePaths { remote, targets } => {
+            let targets: Vec<PathTarget> = targets;
+            match backend.explorer.delete_paths(&remote, &targets).await {
+                Ok(msg) => {
+                    backend.toast(ToastKind::Success, msg);
+                    let _ = backend
+                        .tx
+                        .send(BackendEvent::ExplorerRefresh { remote });
+                }
+                Err(e) => backend.send_error(e),
+            }
+        }
+        UiAction::TransferPath {
+            remote,
+            source,
+            destination,
+            is_dir,
+            move_instead,
+        } => {
+            match backend
+                .explorer
+                .transfer_path(&remote, &source, &destination, is_dir, move_instead)
+                .await
+            {
+                Ok(msg) => {
+                    backend.toast(ToastKind::Success, msg);
+                    let _ = backend
+                        .tx
+                        .send(BackendEvent::ExplorerRefresh { remote });
+                }
+                Err(e) => backend.send_error(e),
+            }
+        }
+        UiAction::DownloadFile { remote, path } => {
+            match backend.explorer.download_file(&remote, &path).await {
+                Ok(msg) => backend.toast(ToastKind::Success, msg),
+                Err(e) => backend.send_error(e),
+            }
+        }
+        UiAction::PreviewFile {
+            request_id,
+            remote,
+            path,
+        } => {
+            let result = backend
+                .explorer
+                .preview_file(&remote, &path, false)
+                .await
+                .map_err(|e| e.to_string());
+            let _ = backend
+                .tx
+                .send(BackendEvent::Preview { request_id, result });
+            let _ = backend
+                .tx
+                .send(BackendEvent::CacheSnapshot(backend.cache.snapshot()));
+        }
+        UiAction::ShareLink {
+            request_id,
+            remote,
+            path,
+        } => {
+            let result = backend.explorer.share_link(&remote, &path).await;
+            let _ = backend
+                .tx
+                .send(BackendEvent::ShareLink { request_id, result });
+        }
+        UiAction::EmptyTrash { remote } => match backend.explorer.empty_trash(&remote).await {
+            Ok(msg) => {
+                backend.toast(ToastKind::Success, msg);
+                let _ = backend
+                    .tx
+                    .send(BackendEvent::ExplorerRefresh { remote });
+            }
+            Err(e) => backend.send_error(e),
+        },
+        UiAction::UntrashPaths { remote, paths } => {
+            match backend.explorer.untrash_paths(&remote, &paths).await {
+                Ok(msg) => {
+                    backend.toast(ToastKind::Success, msg);
+                    let _ = backend
+                        .tx
+                        .send(BackendEvent::ExplorerRefresh { remote });
+                }
+                Err(e) => backend.send_error(e),
+            }
+        }
+        UiAction::RefreshCache => {
+            let _ = backend
+                .tx
+                .send(BackendEvent::CacheSnapshot(backend.cache.snapshot()));
+        }
+        UiAction::ScanVfsCache => {
+            backend.send_snapshot_scan().await;
+        }
+        UiAction::ClearMetadataCache => {
+            let removed = backend.cache.clear();
+            backend.toast(
+                ToastKind::Success,
+                format!("Cache de metadados limpo ({removed} entrada(s) removida(s))."),
+            );
+            let _ = backend
+                .tx
+                .send(BackendEvent::CacheSnapshot(backend.cache.snapshot()));
+        }
+        UiAction::ClearVfsCache { remote } => {
+            let mounted = backend.mounts.active_remotes();
+            match backend.cache.clear_vfs(remote.as_deref(), &mounted) {
+                Ok(msg) => {
+                    backend.toast(ToastKind::Success, msg);
+                    let _ = backend
+                        .tx
+                        .send(BackendEvent::CacheSnapshot(backend.cache.snapshot()));
+                }
+                Err(e) => backend.send_error(e.to_string()),
+            }
+        }
+        UiAction::SaveSettings { settings } => {
+            let saved: AppSettings = backend.config.replace(settings);
+            let _ = saved;
+        }
+        UiAction::SetAutostart { enabled } => {
+            match rdrive_platform::set_autostart(enabled) {
+                Ok(()) => backend.toast(
+                    ToastKind::Success,
+                    if enabled {
+                        "Autostart ativado."
+                    } else {
+                        "Autostart desativado."
+                    },
+                ),
+                Err(e) => backend.send_error(e),
+            }
+        }
+        UiAction::UpdateTrayStatus { text } => {
+            let _ = backend.tx.send(BackendEvent::TrayStatus(text));
+        }
+        UiAction::OpenUrl { url } => {
+            if let Err(e) = rdrive_platform::open_path(&url) {
+                backend.send_error(e);
+            }
+        }
+        UiAction::Quit => {}
+    }
+}
+
+/// Helper used by the app to know which cache entry is displayed when forcing
+/// a refresh (kept here so the cache key type is referenced by the app layer).
+#[allow(dead_code)]
+pub fn listing_key(remote: &str, path: &str, category: rdrive_core::CloudCategory) -> CacheKey {
+    CacheKey::listing(remote, path, category)
+}
+
+#[allow(dead_code)]
+fn _provenance_is_copy(p: CacheProvenance) -> CacheProvenance {
+    p
+}

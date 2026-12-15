@@ -23,5 +23,7 @@ dist-ssr
 *.sln
 *.sw?
 
-# Rust target
+# Rust target / workspace build artefacts
+target
+.rdrive-dev
 src-tauri/target

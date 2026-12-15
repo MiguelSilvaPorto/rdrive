@@ -1,0 +1,59 @@
+[workspace]
+resolver = "2"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.2.0"
+edition = "2021"
+
+[workspace.metadata]
+authors = ["Miguel"]
+description = "Rdrive - Cloud Mount Manager (100% Rust)"
+license = "MIT"
+
+[workspace.dependencies]
+rdrive-core = { path = "crates/rdrive-core" }
+rdrive-config = { path = "crates/rdrive-config" }
+rdrive-cache = { path = "crates/rdrive-cache" }
+rdrive-rclone = { path = "crates/rdrive-rclone" }
+rdrive-mount = { path = "crates/rdrive-mount" }
+rdrive-transfers = { path = "crates/rdrive-transfers" }
+rdrive-explorer = { path = "crates/rdrive-explorer" }
+rdrive-platform = { path = "crates/rdrive-platform" }
+rdrive-ui = { path = "crates/rdrive-ui" }
+
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["full"] }
+chrono = { version = "0.4", features = ["serde"] }
+dirs = "5"
+thiserror = "2"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+regex = "1"
+uuid = { version = "1", features = ["v4"] }
+sysinfo = "0.33"
+eframe = "0.31"
+tray-icon = "0.19"
+muda = "0.15"
+global-hotkey = "0.6"
+notify-rust = "4"
+auto-launch = "0.5"
+notify = "6"
+
+# Faster incremental builds for debug binaries while keeping dependencies optimized
+# enough for a smooth egui UI.
+[profile.dev]
+opt-level = 0
+debug = 1
+incremental = true
+
+[profile.dev.package."*"]
+opt-level = 1
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = 3
+panic = "abort"
+strip = true

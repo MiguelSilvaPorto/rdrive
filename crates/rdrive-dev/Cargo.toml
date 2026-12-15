@@ -1,0 +1,11 @@
+[package]
+name = "rdrive-dev"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+notify.workspace = true
+
+[[bin]]
+name = "rdrive-dev"
+path = "src/main.rs"

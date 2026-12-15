@@ -1,0 +1,13 @@
+[package]
+name = "rdrive-platform"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+rdrive-core.workspace = true
+rdrive-rclone.workspace = true
+rdrive-mount.workspace = true
+tokio.workspace = true
+auto-launch.workspace = true
+notify-rust.workspace = true
+tracing.workspace = true

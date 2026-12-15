@@ -1,0 +1,4 @@
+[alias]
+# `cargo dev` compiles in the background and hot-swaps the running app.
+dev = "run -p rdrive-dev --"
+build-app = "build -p rdrive-app"

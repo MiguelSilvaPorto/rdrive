@@ -1,0 +1,23 @@
+//! `rdrive-core` — pure domain types shared by every crate.
+//!
+//! Rules:
+//! - No I/O, no async runtime, no UI, no rclone knowledge.
+//! - Everything that crosses a crate boundary is defined here.
+
+pub mod actions;
+pub mod cache_dto;
+pub mod error;
+pub mod events;
+pub mod models;
+
+pub use actions::{PathTarget, UiAction};
+pub use cache_dto::{
+    CacheEntryInfo, CacheProvenance, CacheSnapshot, RemoteCacheUsage, VfsCacheInfo,
+};
+pub use error::{RdriveError, RdriveResult};
+pub use events::{BackendEvent, ToastKind};
+pub use models::{
+    format_bytes, AppSettings, CloudCategory, CloudEntry, CloudProvider, FilePreview,
+    MountSettings, RemoteAbout, RemoteDrive, SharedDriveEntry, SystemStatus, ThemePreference,
+    TransferJob, TransferStatus,
+};

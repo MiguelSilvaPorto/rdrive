@@ -1,73 +1,88 @@
 # Rdrive ☁️💽
 
-> **Rdrive** é um aplicativo desktop moderno construído com **Tauri v2**, **Rust** e **React**, projetado para montar seus serviços de armazenamento em nuvem favoritos como discos locais nativos utilizando o poder e a flexibilidade do **rclone**.
+> **Rdrive** é uma aplicação desktop **100% Rust** (interface nativa com `egui`/`eframe`, sem webview, sem Node, sem JavaScript) para montar e explorar serviços de armazenamento em nuvem usando o **rclone** como motor externo.
 
 ---
 
 ## ✨ Funcionalidades
 
-- ⚡ **Desempenho Nativo com Rust e Tauri v2**: consumo mínimo de memória e CPU.
-- 🌐 **Suporte Amplo a Nuvens**: Compatível com todos os provedores suportados pelo Rclone (Google Drive, Microsoft OneDrive, Dropbox, Nextcloud, Amazon S3, WebDAV, SFTP, etc.).
-- 📁 **Montagem VFS Completa**: Monta os provedores em `~/Rdrive/<remote>` com suporte a leitura, escrita e streaming em tempo real (`--vfs-cache-mode full`).
-- 🛡️ **Desmontagem Segura**: Desmontagem limpa de pontos FUSE (`fusermount`) com hook automático que encerra com segurança todas as montagens ativas ao fechar o app.
-- 📂 **Integração com o Sistema**: Botão "Abrir Pasta" que direciona instantaneamente para o gerenciador de arquivos nativo do seu sistema operacional.
-- 🎨 **Interface Gráfica Moderna**: Desenvolvida com React, Tailwind CSS e ícones Lucide no tema escuro.
+- ⚡ **100% Rust**: interface nativa `eframe`/`egui`, um único executável, sem Tauri/React/Electron.
+- 🧩 **Workspace modular em crates**: compilação incremental rápida e isolamento de dependências por sistema operativo.
+- 🌐 **Multi-nuvem via rclone**: Google Drive, OneDrive, Dropbox, Box, pCloud, Yandex, Mega, HiDrive, etc. (OAuth pelo rclone).
+- 📁 **Montagem nativa**:
+  - **Linux:** FUSE em `~/Rdrive/<remote>` com `fusermount3`/`fusermount`.
+  - **Windows:** WinFsp numa letra de unidade livre (ex.: `R:`).
+- 🔄 **Auto-remontagem**: opção "Manter sempre montado" com verificação periódica.
+- 🗂 **Explorador de nuvem**: Meu Drive, Drives partilhados, Partilhados comigo, Recentes, Com estrela e Lixeira; listagem progressiva, busca, ordenação, vista lista/grade, pré-visualização de texto, download, link de partilha, copiar/mover/apagar/nova pasta, restaurar e esvaziar lixeira.
+- 🗄 **Cache isolado e transparente** (`rdrive-cache`): cache de metadados com proveniência (`cache`, `ao vivo`, `pasta montada`) e inspeção/limpeza segura do cache VFS do rclone em disco.
+- ⇅ **Fila de transferências** resumível (pausar/retomar/cancelar), persistida entre arranques.
+- 🖥 **Tray, atalho global `Shift+Alt+D`, autostart, notificações, temas claro/escuro/sistema**.
+- 🔥 **Hot-swap em desenvolvimento** (`cargo dev`): compila em segundo plano mantendo a app aberta e troca instantaneamente para a nova versão quando o build termina.
+
+---
+
+## 🧱 Arquitetura (Cargo workspace)
+
+```
+crates/
+  rdrive-core/       tipos de domínio, erros, UiAction, BackendEvent, DTOs de cache
+  rdrive-config/     settings.json (tema, onboarding, mount settings, autostart)
+  rdrive-cache/      dono único do cache: metadados + config/inspeção/limpeza do VFS do rclone
+  rdrive-rclone/     wrapper do CLI rclone (remotes, OAuth, lsjson, backend query, ...)
+  rdrive-mount/      montagem/desmontagem (linux.rs / windows.rs) + auto-remontagem
+  rdrive-transfers/  fila de transferências resumível
+  rdrive-explorer/   orquestração do explorador + invalidação de cache
+  rdrive-platform/   deteção de ambiente, instalar rclone, abrir paths, notificações, autostart
+  rdrive-ui/         interface egui (depende apenas de rdrive-core)
+  rdrive-app/        binário: wiring, canais, tray, atalho global, ciclo de vida
+  rdrive-dev/        runner de desenvolvimento com hot-swap
+```
+
+Grafo: `rdrive-core` é a base sem I/O; `rdrive-ui` não conhece rclone/tokio; `rdrive-app` é o único que faz o wiring. Tudo passa por mensagens `UiAction` (UI → app) e `BackendEvent` (app → UI).
 
 ---
 
 ## 📋 Pré-requisitos
 
-Para que o Rdrive consiga montar as nuvens no seu sistema operacional, certifique-se de que as seguintes dependências estão instaladas:
-
-### Linux
-```bash
-# Ubuntu / Debian / Pop!_OS
-sudo apt update
-sudo apt install rclone fuse3
-
-# Arch Linux
-sudo pacman -S rclone fuse3
-
-# Fedora
-sudo dnf install rclone fuse3
-```
-
-> No Linux, o usuário precisa ter permissão para usar FUSE (geralmente padrão nas distribuições modernas).
+- **Rust** (stable). No Windows, com toolchain GNU, é necessário `dlltool`/binutils do MinGW-w64 (ex.: WinLibs) no `PATH`.
+- **rclone** instalado e no `PATH` (a app também tem botão para instalar: `pkexec` no Linux, `winget` no Windows).
+- **Backend de montagem**:
+  - **Linux:** `fuse3` (`sudo apt install fuse3`, `sudo pacman -S fuse3`, `sudo dnf install fuse3`).
+  - **Windows:** [WinFsp](https://winfsp.dev/).
 
 ---
 
-## 🚀 Como Executar em Desenvolvimento
+## 🚀 Desenvolvimento com hot-swap
 
-1. **Instale as dependências Node**:
-   ```bash
-   npm install
-   ```
+```bash
+cargo dev
+```
 
-2. **Inicie o aplicativo (recomendado)**:
-   ```bash
-   npm run app
-   ```
-   *(ou alternativamente `npm run tauri dev`)*
+O `rdrive-dev`:
+1. compila o `rdrive-app` e corre uma **cópia versionada** do binário em `.rdrive-dev/runs/` (por isso o Cargo pode substituir o binário em `target/` sem bloquear);
+2. observa `crates/` e `Cargo.toml`;
+3. quando algo muda, recompila em segundo plano **mantendo a app atual aberta** (usa o cache incremental normal do Cargo);
+4. se o build tiver sucesso, abre a nova versão e fecha a antiga instantaneamente; se falhar, a versão antiga continua aberta.
 
-3. **Compilar para Produção**:
-   ```bash
-   npm run tauri build
-   ```
+Build direto:
+
+```bash
+cargo build -p rdrive-app            # debug
+cargo build -p rdrive-app --release  # release
+```
 
 ---
 
-## ⚙️ Configurando Provedores de Nuvem
+## ⚙️ Configuração
 
-O Rdrive utiliza os armazenamentos configurados pelo próprio rclone. Para cadastrar um novo serviço de nuvem:
-
-```bash
-rclone config
-```
-
-Siga as instruções interativas para autenticar sua conta (ex: Google Drive ou OneDrive). Assim que concluído, clique no botão **Atualizar** no Rdrive para que o novo drive apareça na tela e fique pronto para ser montado!
+- **Remotes:** configure pelo botão «Nova nuvem» na app ou por `rclone config`.
+- **Definições da app:** `<config_dir>/rdrive/settings.json` (Linux: `~/.config/rdrive`, Windows: `%APPDATA%\rdrive`).
+- **Transferências:** `<config_dir>/rdrive/transfers.json`.
+- **Cache VFS do rclone:** por omissão `<cache_dir>/rclone` (Linux: `~/.cache/rclone`, Windows: `%LOCALAPPDATA%\rclone`), configurável por remote nas definições de montagem. A página **Cache** da app mostra o que está em disco e permite limpeza segura (apenas com o remote desmontado).
 
 ---
 
 ## 📖 Documentação & Changelog
 
-- O registro completo de alterações, adições e correções pode ser encontrado em [`docs/CHANGELOG.md`](docs/CHANGELOG.md).
+- [`docs/CHANGELOG.md`](docs/CHANGELOG.md) — histórico de alterações.
+- [`docs/HANDOFF.md`](docs/HANDOFF.md) — notas técnicas.

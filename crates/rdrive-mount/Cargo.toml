@@ -1,0 +1,14 @@
+[package]
+name = "rdrive-mount"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+rdrive-core.workspace = true
+rdrive-cache.workspace = true
+tokio.workspace = true
+sysinfo.workspace = true
+dirs.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
