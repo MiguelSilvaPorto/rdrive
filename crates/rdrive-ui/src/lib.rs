@@ -82,55 +82,6 @@ fn draw_topbar(ctx: &egui::Context, vm: &mut ViewModel, actions: &mut Vec<UiActi
                         .color(theme::accent()),
                 );
 
-                ui.add_space(6.0);
-                let sep_color = if dark {
-                    Color32::from_rgb(58, 64, 78)
-                } else {
-                    Color32::from_rgb(214, 220, 232)
-                };
-                ui.label(RichText::new("│").color(sep_color).size(16.0));
-
-                if vm.system.rclone_installed {
-                    let version = vm
-                        .system
-                        .rclone_version
-                        .clone()
-                        .unwrap_or_else(|| "rclone".to_string());
-                    ui.label(
-                        RichText::new(version)
-                            .small()
-                            .color(theme::muted_color(dark)),
-                    );
-                } else {
-                    ui.label(
-                        RichText::new("rclone não instalado")
-                            .small()
-                            .color(theme::danger_color(dark)),
-                    );
-                }
-
-                if vm.system.rclone_installed && !vm.system.fuse_installed {
-                    let label = format!("{} em falta", vm.system.mount_backend);
-                    let (bg, fg) = if dark {
-                        (
-                            Color32::from_rgb(66, 52, 22),
-                            Color32::from_rgb(245, 200, 110),
-                        )
-                    } else {
-                        (
-                            Color32::from_rgb(255, 243, 214),
-                            Color32::from_rgb(150, 100, 10),
-                        )
-                    };
-                    egui::Frame::new()
-                        .fill(bg)
-                        .corner_radius(egui::CornerRadius::same(10))
-                        .inner_margin(egui::Margin::symmetric(8, 3))
-                        .show(ui, |ui| {
-                            ui.label(RichText::new(label).small().strong().color(fg));
-                        });
-                }
-
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let dark_now = ui.visuals().dark_mode;
                     let theme_icon = if dark_now { ph::SUN } else { ph::MOON };
@@ -228,6 +179,26 @@ fn draw_sidebar(ctx: &egui::Context, vm: &mut ViewModel, _actions: &mut [UiActio
                 .color(theme::muted_color(dark)),
             );
 
+            let (rclone_icon, rclone_icon_color, rclone_text) = if vm.system.rclone_installed {
+                (
+                    ph::CHECK_CIRCLE,
+                    theme::success_color(dark),
+                    vm.system
+                        .rclone_version
+                        .clone()
+                        .unwrap_or_else(|| "rclone".to_string()),
+                )
+            } else {
+                (
+                    ph::WARNING,
+                    theme::danger_color(dark),
+                    "rclone não instalado".to_string(),
+                )
+            };
+            let backend_missing =
+                vm.system.rclone_installed && !vm.system.fuse_installed;
+            let backend_label = format!("{} em falta", vm.system.mount_backend);
+
             ui.with_layout(egui::Layout::bottom_up(egui::Align::LEFT), |ui| {
                 ui.add_space(4.0);
                 ui.label(
@@ -240,6 +211,28 @@ fn draw_sidebar(ctx: &egui::Context, vm: &mut ViewModel, _actions: &mut [UiActio
                         .small()
                         .color(theme::muted_color(dark)),
                 );
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(rclone_icon).size(12.0).color(rclone_icon_color));
+                    ui.label(
+                        RichText::new(rclone_text)
+                            .small()
+                            .color(theme::muted_color(dark)),
+                    );
+                });
+                if backend_missing {
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            RichText::new(ph::WARNING)
+                                .size(12.0)
+                                .color(theme::warn_color(dark)),
+                        );
+                        ui.label(
+                            RichText::new(backend_label)
+                                .small()
+                                .color(theme::warn_color(dark)),
+                        );
+                    });
+                }
             });
         });
 }
