@@ -325,6 +325,35 @@ async fn handle_action(backend: Arc<Backend>, action: UiAction) {
                 Err(e) => backend.send_error(e),
             }
         }
+        UiAction::RemountRemote { remote, settings } => {
+            if rdrive_rclone::needs_auth(&remote).await {
+                backend.send_error(format!(
+                    "Configuração de '{remote}' incompleta. Conclua a configuração antes de montar."
+                ));
+                backend.refresh_remotes().await;
+                return;
+            }
+            if backend.mounts.mount_point(&remote).is_some() {
+                if let Err(e) = backend.mounts.unmount(&remote).await {
+                    backend.send_error(format!("Falha ao desmontar antes de remontar: {e}"));
+                    return;
+                }
+            }
+            backend.config.set_mount_settings(&remote, settings.clone());
+            let vfs = Backend::vfs_config_for(&settings);
+            backend.cache.update_vfs_config(vfs.clone());
+            match backend.mounts.mount(&remote, &settings, &vfs).await {
+                Ok(msg) => {
+                    backend.toast(ToastKind::Success, msg);
+                    backend.refresh_remotes().await;
+                    backend.send_snapshot_scan().await;
+                }
+                Err(e) => {
+                    backend.send_error(e);
+                    backend.refresh_remotes().await;
+                }
+            }
+        }
         UiAction::UnmountRemote { remote } => {
             match backend.mounts.unmount(&remote).await {
                 Ok(msg) => {

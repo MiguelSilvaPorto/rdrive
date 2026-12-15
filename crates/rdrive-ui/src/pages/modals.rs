@@ -110,13 +110,14 @@ pub fn draw(ctx: &egui::Context, vm: &mut ViewModel, actions: &mut Vec<UiAction>
         .as_ref()
         .map(|d| vm.remotes.iter().any(|r| r.name == d.remote && r.is_mounted))
         .unwrap_or(false);
-    let is_windows = vm.system.os.eq_ignore_ascii_case("windows");
+    let is_windows = cfg!(windows) || vm.system.os.eq_ignore_ascii_case("windows");
     let mut close_mount = false;
     if let Some(draft) = vm.mount_modal.as_mut() {
         let mut open = true;
         let mut open_win = true;
         let mut save = false;
         let mut save_and_mount = false;
+        let mut remount = false;
         modal(
             ctx,
             "mount-settings",
@@ -194,25 +195,64 @@ pub fn draw(ctx: &egui::Context, vm: &mut ViewModel, actions: &mut Vec<UiAction>
                     "Manter sempre montado (auto-remontar)",
                 );
                 if is_windows {
-                    ui.checkbox(
-                        &mut draft.settings.network_mode,
-                        "Montar como unidade de rede (recomendado)",
-                    );
+                    ui.add_space(2.0);
+                    ui.label(RichText::new("Modo de montagem (Windows)").strong().small());
+                    ui.horizontal(|ui| {
+                        if button(
+                            ui,
+                            format!("{}  Unidade de rede", ph::GLOBE),
+                            if draft.settings.network_mode {
+                                BtnKind::Primary
+                            } else {
+                                BtnKind::Secondary
+                            },
+                        )
+                        .clicked()
+                        {
+                            draft.settings.network_mode = true;
+                        }
+                        if button(
+                            ui,
+                            format!("{}  Disco local", ph::HARD_DRIVES),
+                            if draft.settings.network_mode {
+                                BtnKind::Secondary
+                            } else {
+                                BtnKind::Primary
+                            },
+                        )
+                        .clicked()
+                        {
+                            draft.settings.network_mode = false;
+                        }
+                    });
                     ui.label(
-                        RichText::new("Usa letra de unidade (ex.: Z:) e evita aparecer como disco local com 5 GB fictícios. Não se aplica a pastas personalizadas.")
-                            .small()
-                            .color(theme::muted_color(dark)),
+                        RichText::new(if draft.settings.network_mode {
+                            "Unidade de rede: aparece em «Rede», sem a barra de capacidade falsa (5 GB). Requer letra de unidade (ex.: Z:)."
+                        } else {
+                            "Disco local: aparece em «Este PC» como disco fixo (WinFsp mostra capacidade fictícia de 5 GB)."
+                        })
+                        .small()
+                        .color(theme::muted_color(dark)),
                     );
                 }
                 ui.add_space(4.0);
                 ui.horizontal(|ui| {
-                    if !mount_modal_mounted
-                        && button(
+                    if mount_modal_mounted {
+                        if button(
                             ui,
-                            format!("{}  Guardar e montar", ph::PLAY),
+                            format!("{}  Guardar e remontar", ph::PLAY),
                             BtnKind::Primary,
                         )
                         .clicked()
+                        {
+                            remount = true;
+                        }
+                    } else if button(
+                        ui,
+                        format!("{}  Guardar e montar", ph::PLAY),
+                        BtnKind::Primary,
+                    )
+                    .clicked()
                     {
                         save_and_mount = true;
                     }
@@ -227,16 +267,24 @@ pub fn draw(ctx: &egui::Context, vm: &mut ViewModel, actions: &mut Vec<UiAction>
         if !open_win {
             open = false;
         }
-        if save || save_and_mount {
+        if save || save_and_mount || remount {
             draft.apply_text_fields();
             let remote = draft.remote.clone();
             let settings = draft.settings.clone();
-            actions.push(UiAction::SaveMountSettings {
-                remote: remote.clone(),
-                settings: settings.clone(),
-            });
+            if save {
+                actions.push(UiAction::SaveMountSettings {
+                    remote: remote.clone(),
+                    settings: settings.clone(),
+                });
+            }
             if save_and_mount {
-                actions.push(UiAction::MountRemote { remote, settings });
+                actions.push(UiAction::MountRemote {
+                    remote: remote.clone(),
+                    settings: settings.clone(),
+                });
+            }
+            if remount {
+                actions.push(UiAction::RemountRemote { remote, settings });
             }
             close_mount = true;
         } else if !open {

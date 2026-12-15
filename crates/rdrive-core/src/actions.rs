@@ -31,6 +31,11 @@ pub enum UiAction {
         remote: String,
         settings: MountSettings,
     },
+    /// Unmounts (if mounted), saves the new settings and mounts again.
+    RemountRemote {
+        remote: String,
+        settings: MountSettings,
+    },
     UnmountRemote {
         remote: String,
     },
