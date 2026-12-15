@@ -73,9 +73,8 @@ impl Backend {
 
     pub async fn refresh_all(self: &Arc<Self>) {
         self.refresh_environment().await;
-        let _ = self
-            .tx
-            .send(BackendEvent::Providers(rdrive_rclone::list_oauth_providers()));
+        let providers = rdrive_rclone::list_providers().await;
+        let _ = self.tx.send(BackendEvent::Providers(providers));
         self.refresh_remotes().await;
         self.refresh_transfers().await;
         self.send_snapshot_scan().await;
@@ -156,17 +155,27 @@ async fn handle_action(backend: Arc<Backend>, action: UiAction) {
         UiAction::RefreshEnvironment => backend.refresh_environment().await,
         UiAction::RefreshRemotes => backend.refresh_remotes().await,
         UiAction::RefreshProviders => {
-            let _ = backend
-                .tx
-                .send(BackendEvent::Providers(rdrive_rclone::list_oauth_providers()));
+            let providers = rdrive_rclone::list_providers().await;
+            let _ = backend.tx.send(BackendEvent::Providers(providers));
         }
         UiAction::RefreshAll => backend.refresh_all().await,
-        UiAction::CreateRemote { name, provider } => {
-            backend.toast(
-                ToastKind::Info,
-                format!("A abrir autorização para '{name}' no navegador..."),
-            );
-            match rdrive_rclone::create_remote_oauth(name.clone(), provider).await {
+        UiAction::CreateRemote {
+            name,
+            provider,
+            options,
+        } => {
+            let is_oauth = rdrive_rclone::list_providers()
+                .await
+                .iter()
+                .find(|p| p.id == provider)
+                .is_some_and(|p| p.oauth);
+            if is_oauth {
+                backend.toast(
+                    ToastKind::Info,
+                    format!("A abrir autorização para '{name}' no navegador..."),
+                );
+            }
+            match rdrive_rclone::create_remote(name.clone(), provider, options).await {
                 Ok(msg) => {
                     backend.toast(ToastKind::Success, msg);
                     backend.refresh_remotes().await;
@@ -226,7 +235,7 @@ async fn handle_action(backend: Arc<Backend>, action: UiAction) {
         UiAction::MountRemote { remote, settings } => {
             if rdrive_rclone::needs_auth(&remote).await {
                 backend.send_error(format!(
-                    "Login não concluído para '{remote}'. Use «Reautenticar» antes de montar."
+                    "Configuração de '{remote}' incompleta (login não concluído ou campos obrigatórios em falta). Conclua a configuração antes de montar."
                 ));
                 backend.refresh_remotes().await;
                 return;

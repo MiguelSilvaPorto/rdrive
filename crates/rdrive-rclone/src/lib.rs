@@ -83,29 +83,8 @@ pub async fn rclone_config_path() -> Option<PathBuf> {
     dirs::config_dir().map(|c| c.join("rclone").join("rclone.conf"))
 }
 
-pub fn list_oauth_providers() -> Vec<CloudProvider> {
-    [
-        ("drive", "Google Drive"),
-        ("dropbox", "Dropbox"),
-        ("onedrive", "OneDrive"),
-        ("box", "Box"),
-        ("pcloud", "pCloud"),
-        ("yandex", "Yandex Disk"),
-        ("google photos", "Google Photos"),
-        ("hidrive", "HiDrive"),
-        ("mega", "Mega"),
-    ]
-    .into_iter()
-    .map(|(id, label)| CloudProvider {
-        id: id.to_string(),
-        label: label.to_string(),
-    })
-    .collect()
-}
-
-/// Providers created through our OAuth wizard whose config must contain a
-/// token (or credentials) before the remote is usable.
-const OAUTH_TYPES: &[&str] = &[
+/// Popular providers sorted first; everything else follows alphabetically.
+const POPULAR_PROVIDERS: &[&str] = &[
     "drive",
     "onedrive",
     "dropbox",
@@ -117,6 +96,162 @@ const OAUTH_TYPES: &[&str] = &[
     "mega",
 ];
 
+fn clean_provider_label(description: &str, id: &str) -> String {
+    let first = description.lines().next().unwrap_or("").trim();
+    if first.is_empty() {
+        return id.to_string();
+    }
+    let mut label = first
+        .split(" including ")
+        .next()
+        .unwrap_or(first)
+        .trim()
+        .to_string();
+    if label.chars().count() > 60 {
+        label = label.chars().take(59).collect::<String>() + "…";
+    }
+    label
+}
+
+fn parse_providers(json: &str) -> Vec<CloudProvider> {
+    #[derive(serde::Deserialize)]
+    struct RawProvider {
+        #[serde(rename = "Name")]
+        name: String,
+        #[serde(rename = "Description", default)]
+        description: String,
+        #[serde(rename = "Options", default)]
+        options: Vec<RawOption>,
+    }
+    #[derive(serde::Deserialize)]
+    struct RawOption {
+        #[serde(rename = "Name")]
+        name: String,
+        #[serde(rename = "Help", default)]
+        help: String,
+        #[serde(rename = "Required", default)]
+        required: bool,
+        #[serde(rename = "IsPassword", default)]
+        is_password: bool,
+        #[serde(rename = "Default", default)]
+        default: serde_json::Value,
+    }
+
+    let raw: Vec<RawProvider> = match serde_json::from_str(json) {
+        Ok(v) => v,
+        Err(_) => return fallback_providers(),
+    };
+
+    let mut providers: Vec<CloudProvider> = raw
+        .into_iter()
+        .map(|p| {
+            let oauth = p.options.iter().any(|o| o.name == "token");
+            let options = p
+                .options
+                .iter()
+                .filter(|o| o.required)
+                .map(|o| {
+                    let mut help = o.help.trim().to_string();
+                    if help.chars().count() > 300 {
+                        help = help.chars().take(299).collect::<String>() + "…";
+                    }
+                    rdrive_core::ProviderOption {
+                        name: o.name.clone(),
+                        help,
+                        is_password: o.is_password,
+                        default: match &o.default {
+                            serde_json::Value::String(s) => s.clone(),
+                            serde_json::Value::Null => String::new(),
+                            other => other.to_string(),
+                        },
+                    }
+                })
+                .collect();
+            CloudProvider {
+                id: p.name.clone(),
+                label: clean_provider_label(&p.description, &p.name),
+                oauth,
+                options,
+            }
+        })
+        .collect();
+
+    providers.sort_by(|a, b| {
+        let rank = |id: &str| {
+            POPULAR_PROVIDERS
+                .iter()
+                .position(|p| *p == id)
+                .unwrap_or(usize::MAX)
+        };
+        rank(&a.id)
+            .cmp(&rank(&b.id))
+            .then_with(|| a.label.to_lowercase().cmp(&b.label.to_lowercase()))
+    });
+    providers
+}
+
+fn fallback_providers() -> Vec<CloudProvider> {
+    [
+        ("drive", "Google Drive", true),
+        ("onedrive", "Microsoft OneDrive", true),
+        ("dropbox", "Dropbox", true),
+        ("box", "Box", true),
+        ("pcloud", "pCloud", true),
+        ("yandex", "Yandex Disk", true),
+        ("google photos", "Google Photos", true),
+        ("hidrive", "HiDrive", true),
+        ("mega", "Mega", false),
+    ]
+    .into_iter()
+    .map(|(id, label, oauth)| {
+        let options = if id == "mega" {
+            vec![
+                rdrive_core::ProviderOption {
+                    name: "user".into(),
+                    help: "Usuário Mega".into(),
+                    is_password: false,
+                    default: String::new(),
+                },
+                rdrive_core::ProviderOption {
+                    name: "pass".into(),
+                    help: "Password Mega".into(),
+                    is_password: true,
+                    default: String::new(),
+                },
+            ]
+        } else {
+            Vec::new()
+        };
+        CloudProvider {
+            id: id.to_string(),
+            label: label.to_string(),
+            oauth,
+            options,
+        }
+    })
+    .collect()
+}
+
+/// Lists every backend supported by the installed rclone (`rclone config
+/// providers`), including its required options and whether it uses OAuth.
+/// Result is cached after the first successful call.
+pub async fn list_providers() -> Vec<CloudProvider> {
+    static CACHE: std::sync::OnceLock<Vec<CloudProvider>> = std::sync::OnceLock::new();
+    if let Some(cached) = CACHE.get() {
+        return cached.clone();
+    }
+    match run_rclone(&["config", "providers"]).await {
+        Ok(out) => {
+            let providers = parse_providers(&out);
+            if !providers.is_empty() {
+                let _ = CACHE.set(providers.clone());
+            }
+            providers
+        }
+        Err(_) => fallback_providers(),
+    }
+}
+
 async fn config_dump() -> serde_json::Map<String, serde_json::Value> {
     match run_rclone(&["config", "dump"]).await {
         Ok(out) => serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(&out)
@@ -125,31 +260,43 @@ async fn config_dump() -> serde_json::Map<String, serde_json::Value> {
     }
 }
 
-fn entry_needs_auth(kind: &str, entry: Option<&serde_json::Value>) -> bool {
-    if !OAUTH_TYPES.contains(&kind) {
-        return false;
+fn entry_value(entry: &serde_json::Value, key: &str) -> String {
+    match entry.get(key) {
+        Some(serde_json::Value::String(s)) => s.clone(),
+        Some(serde_json::Value::Null) | None => String::new(),
+        Some(other) => other.to_string(),
     }
+}
+
+fn entry_needs_auth(
+    kind: &str,
+    entry: Option<&serde_json::Value>,
+    provider: Option<&CloudProvider>,
+) -> bool {
     // If we can't read the config entry, don't block the remote.
     let Some(entry) = entry else {
         return false;
     };
-    if kind == "mega" {
-        let has_user = entry
-            .get("user")
-            .and_then(|v| v.as_str())
-            .is_some_and(|s| !s.trim().is_empty());
-        let has_pass = entry
-            .get("pass")
-            .and_then(|v| v.as_str())
-            .is_some_and(|s| !s.trim().is_empty());
-        return !(has_user && has_pass);
+    if let Some(p) = provider {
+        if p.oauth {
+            return entry_value(entry, "token").trim().is_empty();
+        }
+        for opt in &p.options {
+            if entry_value(entry, &opt.name).trim().is_empty() {
+                return true;
+            }
+        }
+        return false;
     }
-    let token = entry
-        .get("token")
-        .and_then(|v| v.as_str())
-        .unwrap_or("")
-        .trim();
-    token.is_empty()
+    // Fallback when provider metadata is unavailable.
+    if !POPULAR_PROVIDERS.contains(&kind) {
+        return false;
+    }
+    if kind == "mega" {
+        return entry_value(entry, "user").trim().is_empty()
+            || entry_value(entry, "pass").trim().is_empty();
+    }
+    entry_value(entry, "token").trim().is_empty()
 }
 
 /// Lists configured remotes (without mount state; the mount manager enriches).
@@ -168,6 +315,7 @@ pub async fn list_remotes() -> Result<Vec<RemoteDrive>, String> {
     }
 
     let dump = config_dump().await;
+    let providers = list_providers().await;
     let stdout = String::from_utf8_lossy(&output.stdout);
     let mut remotes = Vec::new();
     for line in stdout.lines() {
@@ -180,7 +328,8 @@ pub async fn list_remotes() -> Result<Vec<RemoteDrive>, String> {
             .get(1)
             .map(|s| s.to_string())
             .unwrap_or_else(|| "unknown".to_string());
-        let needs_auth = entry_needs_auth(&kind, dump.get(&name));
+        let meta = providers.iter().find(|p| p.id == kind);
+        let needs_auth = entry_needs_auth(&kind, dump.get(&name), meta);
         remotes.push(RemoteDrive {
             name,
             r#type: kind,
@@ -193,8 +342,8 @@ pub async fn list_remotes() -> Result<Vec<RemoteDrive>, String> {
     Ok(remotes)
 }
 
-/// Returns true when the remote exists in the config but has no usable
-/// credentials/token yet (incomplete OAuth login).
+/// Returns true when the remote exists in the config but is not usable yet
+/// (incomplete OAuth login or missing required configuration fields).
 pub async fn needs_auth(remote: &str) -> bool {
     let dump = config_dump().await;
     let Some(entry) = dump.get(remote) else {
@@ -204,7 +353,9 @@ pub async fn needs_auth(remote: &str) -> bool {
         .get("type")
         .and_then(|v| v.as_str())
         .unwrap_or("");
-    entry_needs_auth(kind, Some(entry))
+    let providers = list_providers().await;
+    let meta = providers.iter().find(|p| p.id == kind);
+    entry_needs_auth(kind, Some(entry), meta)
 }
 
 /// Re-runs rclone's OAuth flow for an existing remote whose login was never
@@ -252,12 +403,14 @@ pub async fn reconnect_remote(remote: &str) -> Result<String, String> {
 
     // Confirm the token was actually stored.
     let dump = config_dump().await;
+    let providers = list_providers().await;
     let kind = dump
         .get(&remote_trimmed)
         .and_then(|e| e.get("type"))
         .and_then(|v| v.as_str())
         .unwrap_or("");
-    if entry_needs_auth(kind, dump.get(&remote_trimmed)) {
+    let meta = providers.iter().find(|p| p.id == kind);
+    if entry_needs_auth(kind, dump.get(&remote_trimmed), meta) {
         return Err(format!(
             "A autorização de '{remote_trimmed}' não foi concluída. Tente novamente."
         ));
@@ -266,7 +419,11 @@ pub async fn reconnect_remote(remote: &str) -> Result<String, String> {
     Ok(format!("Nuvem '{remote_trimmed}' autenticada com sucesso."))
 }
 
-pub async fn create_remote_oauth(name: String, provider: String) -> Result<String, String> {
+pub async fn create_remote(
+    name: String,
+    provider: String,
+    options: Vec<(String, String)>,
+) -> Result<String, String> {
     let name = name.trim().to_string();
     if name.is_empty() {
         return Err("Informe um nome para o remote.".to_string());
@@ -290,17 +447,25 @@ pub async fn create_remote_oauth(name: String, provider: String) -> Result<Strin
         let _ = run_rclone(&["config", "delete", &name]).await;
     };
 
-    let child = match command()
-        .arg("config")
+    let providers = list_providers().await;
+    let meta = providers.iter().find(|p| p.id == provider);
+    let is_oauth = meta.is_some_and(|p| p.oauth);
+    let mut cmd = command();
+    cmd.arg("config")
         .arg("create")
         .arg(&name)
-        .arg(&provider)
-        .arg("--auto-confirm")
+        .arg(&provider);
+    for (key, value) in &options {
+        if !value.trim().is_empty() {
+            cmd.arg(key).arg(value);
+        }
+    }
+    cmd.arg("--auto-confirm")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-    {
+        .stderr(Stdio::piped());
+
+    let child = match cmd.spawn() {
         Ok(child) => child,
         Err(e) => {
             cleanup_partial().await;
@@ -333,21 +498,33 @@ pub async fn create_remote_oauth(name: String, provider: String) -> Result<Strin
         } else {
             out.trim().to_string()
         };
-        return Err(format!(
-            "Login não concluído para '{name}': {detail}"
-        ));
+        return Err(if is_oauth {
+            format!("Login não concluído para '{name}': {detail}")
+        } else {
+            format!("Falha ao criar o remote '{name}': {detail}")
+        });
     }
 
-    // Double-check that a usable token was actually stored before keeping it.
+    // Double-check that the remote is actually usable before keeping it.
     let dump = config_dump().await;
-    if entry_needs_auth(&provider, dump.get(&name)) {
+    if entry_needs_auth(&provider, dump.get(&name), meta) {
         cleanup_partial().await;
-        return Err(format!(
-            "O login de '{name}' não foi concluído (sem autorização válida). A nuvem não foi adicionada."
-        ));
+        return Err(if is_oauth {
+            format!(
+                "O login de '{name}' não foi concluído (sem autorização válida). A nuvem não foi adicionada."
+            )
+        } else {
+            format!(
+                "Faltam campos obrigatórios na configuração de '{name}'. O remote não foi adicionado."
+            )
+        });
     }
 
-    Ok(format!("Nuvem '{name}' autorizada e adicionada com sucesso."))
+    Ok(if is_oauth {
+        format!("Nuvem '{name}' autorizada e adicionada com sucesso.")
+    } else {
+        format!("Remote '{name}' criado com sucesso.")
+    })
 }
 
 pub async fn delete_remote(remote: String) -> Result<String, String> {
@@ -683,5 +860,89 @@ pub fn sort_entries(entries: &mut [CloudEntry], category: CloudCategory) {
                 .cmp(&a.is_dir)
                 .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SAMPLE: &str = r#"[
+        {"Name":"webdav","Description":"WebDAV","Options":[
+            {"Name":"url","Help":"URL do servidor","Required":true,"IsPassword":false,"Default":""},
+            {"Name":"vendor","Help":"","Required":false,"IsPassword":false,"Default":""}
+        ]},
+        {"Name":"drive","Description":"Google Drive","Options":[
+            {"Name":"client_id","Help":"","Required":false,"IsPassword":false,"Default":""},
+            {"Name":"token","Help":"","Required":false,"IsPassword":false,"Default":""}
+        ]},
+        {"Name":"s3","Description":"Amazon S3 Compliant Storage Providers including AWS, Alibaba and many others","Options":[]},
+        {"Name":"mega","Description":"Mega","Options":[
+            {"Name":"user","Help":"","Required":true,"IsPassword":false,"Default":""},
+            {"Name":"pass","Help":"","Required":true,"IsPassword":true,"Default":""}
+        ]}
+    ]"#;
+
+    #[test]
+    fn parses_all_providers_with_oauth_and_required_options() {
+        let providers = parse_providers(SAMPLE);
+        assert_eq!(providers.len(), 4);
+
+        let drive = providers.iter().find(|p| p.id == "drive").unwrap();
+        assert!(drive.oauth);
+        assert!(drive.options.is_empty());
+
+        let webdav = providers.iter().find(|p| p.id == "webdav").unwrap();
+        assert!(!webdav.oauth);
+        assert_eq!(webdav.options.len(), 1);
+        assert_eq!(webdav.options[0].name, "url");
+
+        let mega = providers.iter().find(|p| p.id == "mega").unwrap();
+        assert!(!mega.oauth);
+        assert_eq!(mega.options.len(), 2);
+        assert!(mega.options[1].is_password);
+
+        let s3 = providers.iter().find(|p| p.id == "s3").unwrap();
+        assert!(s3.label.starts_with("Amazon S3"));
+        assert!(!s3.label.contains("Alibaba"));
+
+        // Popular providers come first.
+        assert_eq!(providers[0].id, "drive");
+        assert_eq!(providers[1].id, "mega");
+    }
+
+    #[test]
+    fn detects_incomplete_oauth_and_missing_required_options() {
+        let providers = parse_providers(SAMPLE);
+        let drive = providers.iter().find(|p| p.id == "drive").unwrap();
+        assert!(entry_needs_auth(
+            "drive",
+            Some(&serde_json::json!({"type": "drive"})),
+            Some(drive)
+        ));
+        assert!(!entry_needs_auth(
+            "drive",
+            Some(&serde_json::json!({"type": "drive", "token": "abc"})),
+            Some(drive)
+        ));
+
+        let webdav = providers.iter().find(|p| p.id == "webdav").unwrap();
+        assert!(entry_needs_auth(
+            "webdav",
+            Some(&serde_json::json!({"type": "webdav", "url": ""})),
+            Some(webdav)
+        ));
+        assert!(!entry_needs_auth(
+            "webdav",
+            Some(&serde_json::json!({"type": "webdav", "url": "https://example.com"})),
+            Some(webdav)
+        ));
+
+        let s3 = providers.iter().find(|p| p.id == "s3").unwrap();
+        assert!(!entry_needs_auth(
+            "s3",
+            Some(&serde_json::json!({"type": "s3"})),
+            Some(s3)
+        ));
     }
 }

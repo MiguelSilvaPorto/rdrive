@@ -181,6 +181,8 @@ fn open_new_cloud_modal(vm: &mut ViewModel) {
     vm.new_cloud = Some(crate::viewmodel::NewCloudDraft {
         name: String::new(),
         provider,
+        provider_filter: String::new(),
+        option_values: std::collections::HashMap::new(),
         busy: false,
     });
 }
@@ -192,6 +194,10 @@ fn draw_remote_card(
     remote: &RemoteDrive,
     dark: bool,
 ) {
+    let remote_is_oauth = vm
+        .providers
+        .iter()
+        .any(|p| p.id == remote.r#type && p.oauth);
     card(ui, |ui| {
         ui.set_width(ui.available_width());
 
@@ -225,12 +231,12 @@ fn draw_remote_card(
                     .corner_radius(egui::CornerRadius::same(10))
                     .inner_margin(egui::Margin::symmetric(8, 3))
                     .show(ui, |ui| {
-                        ui.label(
-                            RichText::new(format!("{} Login não concluído", ph::WARNING))
-                                .small()
-                                .strong()
-                                .color(fg),
-                        );
+                        let text = if remote_is_oauth {
+                            format!("{} Login não concluído", ph::WARNING)
+                        } else {
+                            format!("{} Configuração incompleta", ph::WARNING)
+                        };
+                        ui.label(RichText::new(text).small().strong().color(fg));
                     });
             } else if remote.is_mounted {
                 let mount_point = remote.mount_point.clone().unwrap_or_default();
@@ -268,11 +274,12 @@ fn draw_remote_card(
 
         if remote.needs_auth {
             ui.add_space(4.0);
-            ui.label(
-                RichText::new("A autorização OAuth não foi concluída (este remote ainda não tem token de acesso). Volte a autenticar ou remova-o — não é possível montar nem explorar enquanto o login não terminar.")
-                    .small()
-                    .color(theme::warn_color(dark)),
-            );
+            let hint = if remote_is_oauth {
+                "A autorização OAuth não foi concluída (este remote ainda não tem token de acesso). Volte a autenticar ou remova-o — não é possível montar nem explorar enquanto o login não terminar."
+            } else {
+                "Faltam campos obrigatórios na configuração deste remote (ex.: URL, host ou credenciais). Complete com `rclone config` ou remova-o — não é possível montar nem explorar enquanto a configuração estiver incompleta."
+            };
+            ui.label(RichText::new(hint).small().color(theme::warn_color(dark)));
         }
 
         if let Some(about) = vm.about_map.get(&remote.name).cloned() {
@@ -322,12 +329,13 @@ fn draw_remote_card(
 
         ui.horizontal_wrapped(|ui| {
             if remote.needs_auth {
-                if button(
-                    ui,
-                    format!("{}  Reautenticar", ph::ARROW_CLOCKWISE),
-                    BtnKind::Primary,
-                )
-                .clicked()
+                if remote_is_oauth
+                    && button(
+                        ui,
+                        format!("{}  Reautenticar", ph::ARROW_CLOCKWISE),
+                        BtnKind::Primary,
+                    )
+                    .clicked()
                 {
                     actions.push(UiAction::ReconnectRemote {
                         remote: remote.name.clone(),

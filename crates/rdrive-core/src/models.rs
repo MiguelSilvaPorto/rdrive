@@ -28,16 +28,41 @@ pub struct RemoteDrive {
     pub is_mounted: bool,
     pub mount_point: Option<String>,
     pub pid: Option<u32>,
-    /// OAuth remote whose config exists but has no valid token yet (e.g. the
-    /// browser login was cancelled or interrupted). Not mountable.
+    /// Remote whose config exists but is not usable yet: OAuth login never
+    /// completed (no token) or required configuration fields are missing.
     #[serde(default)]
     pub needs_auth: bool,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct ProviderOption {
+    pub name: String,
+    pub help: String,
+    pub is_password: bool,
+    pub default: String,
+}
+
+impl ProviderOption {
+    pub fn label(&self) -> String {
+        let mut chars = self.name.chars();
+        match chars.next() {
+            Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
+            None => String::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct CloudProvider {
     pub id: String,
     pub label: String,
+    /// Provider uses an OAuth flow opened in the browser (`token` option).
+    #[serde(default)]
+    pub oauth: bool,
+    /// Required configuration fields (for non-OAuth backends such as WebDAV,
+    /// SFTP, Crypt, Mega, ...).
+    #[serde(default)]
+    pub options: Vec<ProviderOption>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]

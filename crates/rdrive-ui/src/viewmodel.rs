@@ -116,6 +116,8 @@ impl MountDraft {
 pub struct NewCloudDraft {
     pub name: String,
     pub provider: String,
+    pub provider_filter: String,
+    pub option_values: HashMap<String, String>,
     pub busy: bool,
 }
 
@@ -335,7 +337,9 @@ impl ViewModel {
             }
             BackendEvent::Providers(list) => {
                 if let Some(new_cloud) = &mut self.new_cloud {
-                    if new_cloud.provider.is_empty() {
+                    if new_cloud.provider.is_empty()
+                        || !list.iter().any(|p| p.id == new_cloud.provider)
+                    {
                         new_cloud.provider = list
                             .first()
                             .map(|p| p.id.clone())

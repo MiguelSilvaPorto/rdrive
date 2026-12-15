@@ -185,8 +185,20 @@ pub fn draw(ctx: &egui::Context, vm: &mut ViewModel, actions: &mut Vec<UiAction>
             .collapsible(false)
             .resizable(false)
             .show(ctx, |ui| {
-                ui.set_max_width(400.0);
-                ui.label("Dê um nome ao remote e escolha o provedor. O rclone abre o navegador para autorizar a conta.");
+                ui.set_max_width(460.0);
+                let selected = providers.iter().find(|p| p.id == draft.provider).cloned();
+                let is_oauth = selected.as_ref().is_some_and(|p| p.oauth);
+                let required_options = selected
+                    .as_ref()
+                    .map(|p| p.options.clone())
+                    .unwrap_or_default();
+                let busy = draft.busy;
+
+                ui.label(if is_oauth {
+                    "Dê um nome ao remote e escolha o provedor. O rclone abre o navegador para autorizar a conta."
+                } else {
+                    "Dê um nome ao remote, escolha o provedor e preencha os campos obrigatórios."
+                });
                 ui.add_space(4.0);
                 egui::Grid::new("new-cloud-grid")
                     .num_columns(2)
@@ -194,51 +206,173 @@ pub fn draw(ctx: &egui::Context, vm: &mut ViewModel, actions: &mut Vec<UiAction>
                     .show(ui, |ui| {
                         ui.label("Nome:");
                         ui.add_enabled(
-                            !draft.busy,
+                            !busy,
                             egui::TextEdit::singleline(&mut draft.name).hint_text("ex.: gdrive"),
                         );
                         ui.end_row();
+
+                        ui.label("Procurar provedor:");
+                        ui.add_enabled(
+                            !busy,
+                            egui::TextEdit::singleline(&mut draft.provider_filter)
+                                .hint_text("filtrar a lista (opcional)")
+                                .desired_width(260.0),
+                        );
+                        ui.end_row();
+
                         ui.label("Provedor:");
-                        ui.add_enabled_ui(!draft.busy, |ui| {
+                        ui.add_enabled_ui(!busy, |ui| {
+                            let selected_label = providers
+                                .iter()
+                                .find(|p| p.id == draft.provider)
+                                .map(|p| p.label.clone())
+                                .unwrap_or_else(|| draft.provider.clone());
                             egui::ComboBox::from_id_salt("new-cloud-provider")
-                                .selected_text(
-                                    providers
-                                        .iter()
-                                        .find(|p| p.id == draft.provider)
-                                        .map(|p| p.label.clone())
-                                        .unwrap_or_else(|| draft.provider.clone()),
-                                )
+                                .width(260.0)
+                                .height(320.0)
+                                .selected_text(selected_label)
                                 .show_ui(ui, |ui| {
-                                    for p in &providers {
-                                        ui.selectable_value(
-                                            &mut draft.provider,
-                                            p.id.clone(),
-                                            &p.label,
+                                    let filter = draft.provider_filter.trim().to_lowercase();
+                                    let matches = |p: &rdrive_core::CloudProvider| {
+                                        filter.is_empty()
+                                            || p.label.to_lowercase().contains(&filter)
+                                            || p.id.to_lowercase().contains(&filter)
+                                    };
+                                    let oauth_list: Vec<&rdrive_core::CloudProvider> = providers
+                                        .iter()
+                                        .filter(|p| p.oauth && matches(p))
+                                        .collect();
+                                    let other_list: Vec<&rdrive_core::CloudProvider> = providers
+                                        .iter()
+                                        .filter(|p| !p.oauth && matches(p))
+                                        .collect();
+                                    let m = theme::muted_color(ui.visuals().dark_mode);
+                                    let has_oauth = !oauth_list.is_empty();
+                                    let has_other = !other_list.is_empty();
+                                    if !has_oauth && !has_other {
+                                        ui.label("Nenhum provedor corresponde ao filtro.");
+                                    }
+                                    if has_oauth {
+                                        ui.label(
+                                            RichText::new("Login no navegador (OAuth)")
+                                                .small()
+                                                .strong()
+                                                .color(m),
                                         );
+                                        for p in oauth_list {
+                                            ui.selectable_value(
+                                                &mut draft.provider,
+                                                p.id.clone(),
+                                                &p.label,
+                                            );
+                                        }
+                                    }
+                                    if has_oauth && has_other {
+                                        ui.separator();
+                                    }
+                                    if has_other {
+                                        ui.label(
+                                            RichText::new("Outros provedores rclone")
+                                                .small()
+                                                .strong()
+                                                .color(m),
+                                        );
+                                        for p in other_list {
+                                            ui.selectable_value(
+                                                &mut draft.provider,
+                                                p.id.clone(),
+                                                &p.label,
+                                            );
+                                        }
                                     }
                                 });
                         });
                         ui.end_row();
                     });
-                ui.add_space(6.0);
-                if draft.busy {
+
+                if !required_options.is_empty() {
+                    ui.add_space(6.0);
+                    ui.separator();
+                    ui.add_space(2.0);
+                    ui.label(RichText::new("Campos obrigatórios").strong());
+                    for opt in &required_options {
+                        draft
+                            .option_values
+                            .entry(opt.name.clone())
+                            .or_insert_with(|| opt.default.clone());
+                        let value = draft
+                            .option_values
+                            .get_mut(&opt.name)
+                            .expect("inserted above");
+                        ui.horizontal(|ui| {
+                            let label = ui.label(
+                                RichText::new(opt.label())
+                                    .small()
+                                    .color(theme::muted_color(ui.visuals().dark_mode)),
+                            );
+                            if !opt.help.is_empty() {
+                                label.on_hover_text(&opt.help);
+                            }
+                            let edit =
+                                egui::TextEdit::singleline(value).desired_width(230.0);
+                            ui.add_enabled(
+                                !busy,
+                                if opt.is_password {
+                                    edit.password(true)
+                                } else {
+                                    edit
+                                },
+                            );
+                        });
+                    }
+                }
+
+                let options_ready = required_options.iter().all(|opt| {
+                    draft
+                        .option_values
+                        .get(&opt.name)
+                        .is_some_and(|v| !v.trim().is_empty())
+                });
+                ui.add_space(8.0);
+                if busy {
                     ui.horizontal(|ui| {
                         ui.spinner();
-                        ui.label("A aguardar autorização no navegador...");
+                        ui.label(if is_oauth {
+                            "A aguardar autorização no navegador..."
+                        } else {
+                            "A criar remote..."
+                        });
                     });
+                    ui.add_space(4.0);
+                }
+                if !is_oauth && required_options.is_empty() {
+                    ui.label(
+                        RichText::new("Este provedor não tem campos obrigatórios; serão usados os valores padrão do rclone. Para opções avançadas use `rclone config`.")
+                            .small()
+                            .color(theme::muted_color(ui.visuals().dark_mode)),
+                    );
+                    ui.add_space(4.0);
                 }
                 ui.horizontal(|ui| {
+                    let label = if is_oauth {
+                        format!("{}  Autorizar no navegador", ph::GLOBE)
+                    } else {
+                        format!("{}  Criar remote", ph::PLUS)
+                    };
                     if button_enabled(
                         ui,
-                        format!("{}  Autorizar no navegador", ph::GLOBE),
+                        label,
                         BtnKind::Primary,
-                        !draft.busy && !draft.name.trim().is_empty(),
+                        !busy
+                            && !draft.name.trim().is_empty()
+                            && selected.is_some()
+                            && options_ready,
                     )
                     .clicked()
                     {
                         submit = true;
                     }
-                    if button_enabled(ui, "Cancelar", BtnKind::Secondary, !draft.busy).clicked() {
+                    if button_enabled(ui, "Cancelar", BtnKind::Secondary, !busy).clicked() {
                         open = false;
                     }
                 });
@@ -247,10 +381,30 @@ pub fn draw(ctx: &egui::Context, vm: &mut ViewModel, actions: &mut Vec<UiAction>
             open = false;
         }
         if submit {
+            let options: Vec<(String, String)> = providers
+                .iter()
+                .find(|p| p.id == draft.provider)
+                .map(|p| {
+                    p.options
+                        .iter()
+                        .map(|o| {
+                            (
+                                o.name.clone(),
+                                draft
+                                    .option_values
+                                    .get(&o.name)
+                                    .cloned()
+                                    .unwrap_or_else(|| o.default.clone()),
+                            )
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
             draft.busy = true;
             actions.push(UiAction::CreateRemote {
                 name: draft.name.trim().to_string(),
                 provider: draft.provider.clone(),
+                options,
             });
         } else if !open {
             close_new_cloud = true;

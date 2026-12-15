@@ -17,6 +17,8 @@ pub enum UiAction {
     CreateRemote {
         name: String,
         provider: String,
+        /// Required config key/value pairs for non-OAuth providers.
+        options: Vec<(String, String)>,
     },
     DeleteRemote {
         remote: String,

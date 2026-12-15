@@ -18,6 +18,6 @@ pub use error::{RdriveError, RdriveResult};
 pub use events::{BackendEvent, ToastKind};
 pub use models::{
     format_bytes, AppSettings, CloudCategory, CloudEntry, CloudProvider, FilePreview,
-    MountSettings, RemoteAbout, RemoteDrive, SharedDriveEntry, SystemStatus, ThemePreference,
-    TransferJob, TransferStatus,
+    MountSettings, ProviderOption, RemoteAbout, RemoteDrive, SharedDriveEntry, SystemStatus,
+    ThemePreference, TransferJob, TransferStatus,
 };
