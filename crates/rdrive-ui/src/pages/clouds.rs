@@ -112,13 +112,23 @@ pub fn draw(ui: &mut egui::Ui, vm: &mut ViewModel, actions: &mut Vec<UiAction>) 
             egui::Layout::top_down(egui::Align::Center),
             |ui| {
                 ui.add_space(top);
-                egui::Frame::new()
-                    .fill(badge_bg)
-                    .corner_radius(egui::CornerRadius::same(20))
-                    .inner_margin(egui::Margin::same(16))
-                    .show(ui, |ui| {
-                        ui.label(RichText::new(ph::CLOUD).size(40.0).color(theme::accent()));
-                    });
+                // Compact rounded-square badge (not stretched across the page).
+                let (badge_rect, _) = ui.allocate_exact_size(
+                    egui::vec2(76.0, 76.0),
+                    egui::Sense::hover(),
+                );
+                ui.painter().rect_filled(
+                    badge_rect,
+                    egui::CornerRadius::same(22),
+                    badge_bg,
+                );
+                ui.painter().text(
+                    badge_rect.center(),
+                    egui::Align2::CENTER_CENTER,
+                    ph::CLOUD,
+                    egui::FontId::proportional(38.0),
+                    theme::accent(),
+                );
                 ui.add_space(14.0);
                 ui.label(
                     RichText::new("Nenhuma nuvem configurada")
