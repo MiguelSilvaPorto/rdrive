@@ -47,12 +47,20 @@ fn main() -> eframe::Result<()> {
         transfers.clone(),
     );
 
+    let mut viewport = eframe::egui::ViewportBuilder::default()
+        .with_inner_size([1100.0, 720.0])
+        .with_min_inner_size([840.0, 560.0])
+        .with_title("Rdrive")
+        .with_visible(!start_hidden);
+    let initial_dark = !matches!(
+        initial_settings.theme,
+        rdrive_core::ThemePreference::Light
+    );
+    if let Some(icon) = app::window_icon(initial_dark) {
+        viewport = viewport.with_icon(icon);
+    }
     let options = eframe::NativeOptions {
-        viewport: eframe::egui::ViewportBuilder::default()
-            .with_inner_size([1100.0, 720.0])
-            .with_min_inner_size([840.0, 560.0])
-            .with_title("Rdrive")
-            .with_visible(!start_hidden),
+        viewport,
         ..Default::default()
     };
 

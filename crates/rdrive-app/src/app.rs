@@ -53,12 +53,15 @@ pub struct RdriveApp {
     window_visible: bool,
     quitting: bool,
     last_tray_text: String,
+    icon_dark: bool,
 }
 
 impl RdriveApp {
     pub fn new(cc: &eframe::CreationContext<'_>, init: AppInit) -> Self {
         rdrive_ui::init(&cc.egui_ctx);
-        let (tray, hotkey_manager, hotkey_id) = init_tray_and_hotkey();
+        let initial_dark =
+            rdrive_ui::theme::effective_dark(&cc.egui_ctx, init.vm.settings.theme);
+        let (tray, hotkey_manager, hotkey_id) = init_tray_and_hotkey(initial_dark);
         Self {
             vm: init.vm,
             action_tx: init.action_tx,
@@ -72,6 +75,7 @@ impl RdriveApp {
             window_visible: !init.start_hidden,
             quitting: false,
             last_tray_text: "Rdrive".to_string(),
+            icon_dark: initial_dark,
         }
     }
 
@@ -165,6 +169,21 @@ impl eframe::App for RdriveApp {
             self.vm.apply_event(event);
         }
 
+        // Switch the taskbar window icon and tray icon between the light and
+        // dark variants together with the app theme.
+        let desired_dark = rdrive_ui::theme::effective_dark(ctx, self.vm.settings.theme);
+        if desired_dark != self.icon_dark {
+            self.icon_dark = desired_dark;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Icon(
+                window_icon(desired_dark).map(Arc::new),
+            ));
+            if let Some(tray) = &self.tray {
+                if let Some(icon) = make_tray_icon(desired_dark) {
+                    let _ = tray.tray.set_icon(Some(icon));
+                }
+            }
+        }
+
         let actions = rdrive_ui::draw(ctx, &mut self.vm);
         for action in actions {
             match action {
@@ -193,37 +212,41 @@ impl Drop for RdriveApp {
     }
 }
 
-fn make_tray_icon() -> Option<tray_icon::Icon> {
-    let w = 32usize;
-    let h = 32usize;
-    let mut rgba = vec![0u8; w * h * 4];
-    for y in 0..h {
-        for x in 0..w {
-            let dx = x as f32 - 15.5;
-            let dy = y as f32 - 15.5;
-            if dx * dx + dy * dy > 14.8 * 14.8 {
-                continue;
-            }
-            let cloud = ((x as f32 - 11.5).powi(2) + (y as f32 - 18.5).powi(2) <= 5.8 * 5.8)
-                || ((x as f32 - 17.0).powi(2) + (y as f32 - 14.0).powi(2) <= 7.2 * 7.2)
-                || ((x as f32 - 22.5).powi(2) + (y as f32 - 18.5).powi(2) <= 5.2 * 5.2)
-                || (x >= 11 && x <= 24 && y >= 18 && y <= 23);
-            let (r, g, b) = if cloud {
-                (255u8, 255u8, 255u8)
-            } else {
-                (66u8, 133u8, 244u8)
-            };
-            let i = (y * w + x) * 4;
-            rgba[i] = r;
-            rgba[i + 1] = g;
-            rgba[i + 2] = b;
-            rgba[i + 3] = 255;
-        }
-    }
-    tray_icon::Icon::from_rgba(rgba, w as u32, h as u32).ok()
+/// Decodes one of the embedded PNG icons into raw RGBA.
+fn icon_rgba(png_bytes: &[u8]) -> Option<(Vec<u8>, u32, u32)> {
+    let img = image::load_from_memory_with_format(png_bytes, image::ImageFormat::Png)
+        .ok()?
+        .to_rgba8();
+    let (w, h) = img.dimensions();
+    Some((img.into_raw(), w, h))
 }
 
-fn init_tray_and_hotkey() -> (
+/// Window / taskbar icon (the Google-coloured "R"), light or dark variant.
+pub fn window_icon(dark: bool) -> Option<egui::IconData> {
+    let bytes: &[u8] = if dark {
+        include_bytes!("../../../assets/icons/icon-dark-256.png")
+    } else {
+        include_bytes!("../../../assets/icons/icon-light-256.png")
+    };
+    let (rgba, width, height) = icon_rgba(bytes)?;
+    Some(egui::IconData {
+        rgba,
+        width,
+        height,
+    })
+}
+
+fn make_tray_icon(dark: bool) -> Option<tray_icon::Icon> {
+    let bytes: &[u8] = if dark {
+        include_bytes!("../../../assets/icons/icon-dark-32.png")
+    } else {
+        include_bytes!("../../../assets/icons/icon-light-32.png")
+    };
+    let (rgba, width, height) = icon_rgba(bytes)?;
+    tray_icon::Icon::from_rgba(rgba, width, height).ok()
+}
+
+fn init_tray_and_hotkey(dark: bool) -> (
     Option<TrayState>,
     Option<GlobalHotKeyManager>,
     Option<u32>,
@@ -247,7 +270,7 @@ fn init_tray_and_hotkey() -> (
     };
 
     let tray = (|| -> Option<TrayState> {
-        let icon = make_tray_icon()?;
+        let icon = make_tray_icon(dark)?;
         let menu = Menu::new();
         let show_item = MenuItem::new("Mostrar Rdrive", true, None);
         let quit_item = MenuItem::new("Sair", true, None);

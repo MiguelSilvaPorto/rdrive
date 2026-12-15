@@ -17,6 +17,33 @@ pub fn init(ctx: &egui::Context) {
     theme::init(ctx);
 }
 
+/// Returns a cached texture for the coloured "R" app icon (light or dark tile).
+pub(crate) fn app_icon_texture(ctx: &egui::Context, dark: bool) -> egui::TextureHandle {
+    let key = if dark {
+        "rdrive-icon-dark"
+    } else {
+        "rdrive-icon-light"
+    };
+    let id = egui::Id::new(key);
+    if let Some(tex) = ctx.data(|d| d.get_temp::<egui::TextureHandle>(id)) {
+        return tex;
+    }
+    let bytes: &[u8] = if dark {
+        include_bytes!("../../../assets/icons/icon-dark-64.png")
+    } else {
+        include_bytes!("../../../assets/icons/icon-light-64.png")
+    };
+    let decoded = image::load_from_memory_with_format(bytes, image::ImageFormat::Png)
+        .expect("embedded Rdrive icon")
+        .to_rgba8();
+    let (w, h) = decoded.dimensions();
+    let color_image =
+        egui::ColorImage::from_rgba_unmultiplied([w as usize, h as usize], decoded.as_raw());
+    let tex = ctx.load_texture(key, color_image, egui::TextureOptions::LINEAR);
+    ctx.data_mut(|d| d.insert_temp(id, tex.clone()));
+    tex
+}
+
 pub fn draw(ctx: &eframe::egui::Context, vm: &mut ViewModel) -> Vec<UiAction> {
     theme::apply_theme(ctx, vm.settings.theme);
     vm.prune_toasts();
@@ -36,6 +63,7 @@ pub fn draw(ctx: &eframe::egui::Context, vm: &mut ViewModel) -> Vec<UiAction> {
 
 fn draw_topbar(ctx: &egui::Context, vm: &mut ViewModel, actions: &mut Vec<UiAction>) {
     let dark = ctx.style().visuals.dark_mode;
+    let icon_tex = app_icon_texture(ctx, theme::effective_dark(ctx, vm.settings.theme));
     egui::TopBottomPanel::top("topbar")
         .frame(
             egui::Frame::new()
@@ -45,8 +73,10 @@ fn draw_topbar(ctx: &egui::Context, vm: &mut ViewModel, actions: &mut Vec<UiActi
         )
         .show(ctx, |ui| {
             ui.horizontal(|ui| {
+                ui.add(egui::Image::new((icon_tex.id(), egui::vec2(26.0, 26.0))));
+                ui.add_space(2.0);
                 ui.label(
-                    RichText::new(format!("{}  Rdrive", ph::CLOUD))
+                    RichText::new("Rdrive")
                         .strong()
                         .size(19.0)
                         .color(theme::accent()),

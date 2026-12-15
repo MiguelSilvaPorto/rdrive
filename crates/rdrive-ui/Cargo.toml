@@ -7,3 +7,4 @@ edition.workspace = true
 rdrive-core.workspace = true
 eframe.workspace = true
 egui-phosphor.workspace = true
+image = { version = "0.25", default-features = false, features = ["png"] }

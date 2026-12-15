@@ -3305,6 +3305,7 @@ version = "0.2.0"
 dependencies = [
  "eframe",
  "global-hotkey",
+ "image",
  "muda",
  "rdrive-cache",
  "rdrive-config",
@@ -3432,6 +3433,7 @@ version = "0.2.0"
 dependencies = [
  "eframe",
  "egui-phosphor",
+ "image",
  "rdrive-core",
 ]
 

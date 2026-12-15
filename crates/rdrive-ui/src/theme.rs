@@ -106,16 +106,22 @@ thread_local! {
     });
 }
 
-pub fn apply_theme(ctx: &egui::Context, pref: ThemePreference) {
+/// Resolves the effective dark/light mode for the given preference, taking
+/// the OS theme into account when `System` is selected.
+pub fn effective_dark(ctx: &egui::Context, pref: ThemePreference) -> bool {
     let system_dark = ctx
         .input(|i| i.raw.system_theme)
         .map(|t| t == egui::Theme::Dark)
         .unwrap_or_else(|| ctx.style().visuals.dark_mode);
-    let target_dark = match pref {
+    match pref {
         ThemePreference::Light => false,
         ThemePreference::Dark => true,
         ThemePreference::System => system_dark,
-    };
+    }
+}
+
+pub fn apply_theme(ctx: &egui::Context, pref: ThemePreference) {
+    let target_dark = effective_dark(ctx, pref);
     let target = if target_dark { 0.0 } else { 1.0 };
 
     let blend = THEME_ANIM.with(|cell| {

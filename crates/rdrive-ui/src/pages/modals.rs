@@ -21,18 +21,26 @@ pub fn draw(ctx: &egui::Context, vm: &mut ViewModel, actions: &mut Vec<UiAction>
     // Onboarding
     // ------------------------------------------------------------------
     if !vm.settings.onboarding_done {
+        let onboarding_icon =
+            crate::app_icon_texture(ctx, theme::effective_dark(ctx, vm.settings.theme));
         egui::Window::new("Bem-vindo ao Rdrive")
             .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
             .collapsible(false)
             .resizable(false)
             .show(ctx, |ui| {
                 ui.set_max_width(480.0);
-                ui.label(
-                    RichText::new(format!("{}  Rdrive", ph::CLOUD))
-                        .strong()
-                        .size(20.0)
-                        .color(theme::accent()),
-                );
+                ui.horizontal(|ui| {
+                    ui.add(egui::Image::new((
+                        onboarding_icon.id(),
+                        egui::vec2(30.0, 30.0),
+                    )));
+                    ui.label(
+                        RichText::new("Rdrive")
+                            .strong()
+                            .size(20.0)
+                            .color(theme::accent()),
+                    );
+                });
                 ui.add_space(6.0);
                 ui.label("Monte as suas nuvens (Google Drive, OneDrive, Dropbox, ...) como pastas/discos locais usando o rclone.");
                 ui.add_space(4.0);
