@@ -71,12 +71,8 @@ pub fn draw(ctx: &egui::Context, vm: &mut ViewModel, actions: &mut Vec<UiAction>
     if !vm.settings.onboarding_done {
         let onboarding_icon =
             crate::app_icon_texture(ctx, theme::effective_dark(ctx, vm.settings.theme));
-        egui::Window::new("Bem-vindo ao Rdrive")
-            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
-            .collapsible(false)
-            .resizable(false)
-            .show(ctx, |ui| {
-                ui.set_max_width(480.0);
+        modal(ctx, "onboarding", "Bem-vindo ao Rdrive", 476.0, None, |ui| {
+                ui.set_max_width(476.0);
                 ui.horizontal(|ui| {
                     ui.add(egui::Image::new((
                         onboarding_icon.id(),
@@ -120,15 +116,15 @@ pub fn draw(ctx: &egui::Context, vm: &mut ViewModel, actions: &mut Vec<UiAction>
         let mut open_win = true;
         let mut save = false;
         let mut save_and_mount = false;
-        egui::Window::new(format!("Definições de montagem — {}", draft.remote))
-            .open(&mut open_win)
-            .collapsible(false)
-            .resizable(false)
-            .default_width(392.0)
-            .max_width(420.0)
-            .show(ctx, |ui| {
+        modal(
+            ctx,
+            "mount-settings",
+            format!("Definições de montagem — {}", draft.remote),
+            372.0,
+            Some(&mut open_win),
+            |ui| {
                 ui.spacing_mut().item_spacing = egui::vec2(8.0, 5.0);
-                ui.set_max_width(380.0);
+                ui.set_max_width(372.0);
                 egui::Grid::new("mount-settings-grid")
                     .num_columns(2)
                     .spacing([8.0, 5.0])
@@ -238,15 +234,9 @@ pub fn draw(ctx: &egui::Context, vm: &mut ViewModel, actions: &mut Vec<UiAction>
         let mut open = true;
         let mut open_win = true;
         let mut submit = false;
-        egui::Window::new("Nova nuvem")
-            .open(&mut open_win)
-            .collapsible(false)
-            .resizable(false)
-            .default_width(404.0)
-            .max_width(430.0)
-            .show(ctx, |ui| {
+        modal(ctx, "new-cloud", "Nova nuvem", 404.0, Some(&mut open_win), |ui| {
                 ui.spacing_mut().item_spacing = egui::vec2(8.0, 5.0);
-                ui.set_max_width(400.0);
+                ui.set_max_width(404.0);
                 let selected = providers.iter().find(|p| p.id == draft.provider).cloned();
                 let is_oauth = selected.as_ref().is_some_and(|p| p.oauth);
                 let all_options = selected
@@ -557,11 +547,7 @@ pub fn draw(ctx: &egui::Context, vm: &mut ViewModel, actions: &mut Vec<UiAction>
         let mut open = true;
         let mut open_win = true;
         let mut create = false;
-        egui::Window::new("Nova pasta")
-            .open(&mut open_win)
-            .collapsible(false)
-            .resizable(false)
-            .show(ctx, |ui| {
+        modal(ctx, "new-folder", "Nova pasta", 300.0, Some(&mut open_win), |ui| {
                 ui.label("Nome da nova pasta:");
                 ui.add(
                     egui::TextEdit::singleline(name)
@@ -615,11 +601,7 @@ pub fn draw(ctx: &egui::Context, vm: &mut ViewModel, actions: &mut Vec<UiAction>
         let mut open = true;
         let mut open_win = true;
         let mut confirm = false;
-        egui::Window::new("Confirmar eliminação")
-            .open(&mut open_win)
-            .collapsible(false)
-            .resizable(false)
-            .show(ctx, |ui| {
+        modal(ctx, "confirm-delete", "Confirmar eliminação", 380.0, Some(&mut open_win), |ui| {
                 ui.label(format!(
                     "Eliminar {} item(ns) da nuvem? Esta ação não pode ser anulada.",
                     targets.len()
@@ -667,11 +649,7 @@ pub fn draw(ctx: &egui::Context, vm: &mut ViewModel, actions: &mut Vec<UiAction>
         let mut open = true;
         let mut open_win = true;
         let mut confirm = false;
-        egui::Window::new("Remover remote")
-            .open(&mut open_win)
-            .collapsible(false)
-            .resizable(false)
-            .show(ctx, |ui| {
+        modal(ctx, "delete-remote", "Remover remote", 390.0, Some(&mut open_win), |ui| {
                 ui.label(format!(
                     "Remover a configuração do remote '{remote}'? Os dados na nuvem NÃO são apagados."
                 ));
@@ -703,11 +681,7 @@ pub fn draw(ctx: &egui::Context, vm: &mut ViewModel, actions: &mut Vec<UiAction>
         let mut open = true;
         let mut open_win = true;
         let mut confirm = false;
-        egui::Window::new("Esvaziar lixeira")
-            .open(&mut open_win)
-            .collapsible(false)
-            .resizable(false)
-            .show(ctx, |ui| {
+        modal(ctx, "empty-trash", "Esvaziar lixeira", 390.0, Some(&mut open_win), |ui| {
                 ui.label(format!(
                     "Esvaziar a lixeira de '{remote}'? Todos os itens na lixeira serão eliminados definitivamente."
                 ));
@@ -740,16 +714,18 @@ pub fn draw(ctx: &egui::Context, vm: &mut ViewModel, actions: &mut Vec<UiAction>
         let mut open = true;
         let mut open_win = true;
         let mut confirm = false;
-        egui::Window::new(if draft.is_dir {
-            "Mover / Copiar pasta"
-        } else {
-            "Mover / Copiar ficheiro"
-        })
-        .open(&mut open_win)
-        .collapsible(false)
-        .resizable(false)
-        .show(ctx, |ui| {
-            ui.set_max_width(440.0);
+        modal(
+            ctx,
+            "move-copy",
+            if draft.is_dir {
+                "Mover / Copiar pasta"
+            } else {
+                "Mover / Copiar ficheiro"
+            },
+            400.0,
+            Some(&mut open_win),
+            |ui| {
+            ui.set_max_width(400.0);
             ui.label("Origem:");
             ui.label(RichText::new(&draft.source).monospace().small());
             ui.add_space(4.0);
@@ -833,12 +809,13 @@ pub fn draw(ctx: &egui::Context, vm: &mut ViewModel, actions: &mut Vec<UiAction>
     let mut close_preview = false;
     if let Some(draft) = vm.preview_modal.as_ref() {
         let mut open = true;
-        egui::Window::new(format!("Pré-visualizar — {}", draft.name))
-            .open(&mut open)
-            .collapsible(false)
-            .resizable(true)
-            .default_size([680.0, 480.0])
-            .show(ctx, |ui| {
+        modal(
+            ctx,
+            "preview",
+            format!("Pré-visualizar — {}", draft.name),
+            660.0,
+            Some(&mut open),
+            |ui| {
                 if draft.loading {
                     ui.horizontal(|ui| {
                         ui.spinner();
@@ -890,12 +867,14 @@ pub fn draw(ctx: &egui::Context, vm: &mut ViewModel, actions: &mut Vec<UiAction>
     let mut copy_link: Option<String> = None;
     if let Some(draft) = vm.share_modal.as_ref() {
         let mut open = true;
-        egui::Window::new("Link de partilha")
-            .open(&mut open)
-            .collapsible(false)
-            .resizable(false)
-            .show(ctx, |ui| {
-                ui.set_max_width(460.0);
+        modal(
+            ctx,
+            "share-link",
+            "Link de partilha",
+            430.0,
+            Some(&mut open),
+            |ui| {
+                ui.set_max_width(430.0);
                 ui.label(RichText::new(format!("{}:{}", draft.remote, draft.path)).small());
                 ui.add_space(4.0);
                 if draft.loading {
@@ -932,21 +911,23 @@ pub fn draw(ctx: &egui::Context, vm: &mut ViewModel, actions: &mut Vec<UiAction>
     // About / storage
     // ------------------------------------------------------------------
     let mut close_about = false;
-    if let Some(modal) = vm.about_modal.as_ref() {
+    if let Some(storage) = vm.about_modal.as_ref() {
         let mut open = true;
-        egui::Window::new(format!("Armazenamento — {}", modal.remote))
-            .open(&mut open)
-            .collapsible(false)
-            .resizable(false)
-            .show(ctx, |ui| {
-                ui.set_max_width(420.0);
-                if modal.loading {
+        modal(
+            ctx,
+            "about-storage",
+            format!("Armazenamento - {}", storage.remote),
+            400.0,
+            Some(&mut open),
+            |ui| {
+                ui.set_max_width(400.0);
+                if storage.loading {
                     ui.horizontal(|ui| {
                         ui.spinner();
                         ui.label("A consultar armazenamento...");
                     });
                 }
-                if let Some(about) = &modal.about {
+                if let Some(about) = &storage.about {
                     ui.label(format!(
                         "Total: {}",
                         about
@@ -972,7 +953,7 @@ pub fn draw(ctx: &egui::Context, vm: &mut ViewModel, actions: &mut Vec<UiAction>
                         let frac = (about.used.unwrap_or(0).max(0) as f32 / total as f32).clamp(0.0, 1.0);
                         ui.add(egui::ProgressBar::new(frac).show_percentage());
                     }
-                    if let Some(prov) = modal.provenance {
+                    if let Some(prov) = storage.provenance {
                         ui.label(
                             RichText::new(format!("Origem: {}", prov.label()))
                                 .small()
@@ -988,6 +969,122 @@ pub fn draw(ctx: &egui::Context, vm: &mut ViewModel, actions: &mut Vec<UiAction>
     if close_about {
         vm.about_modal = None;
     }
+}
+
+// ---------------------------------------------------------------------------
+// Custom modal window with animated close button
+// ---------------------------------------------------------------------------
+
+fn modal_close_button_clicked(ui: &mut egui::Ui, id: egui::Id) -> bool {
+    let size = 26.0;
+    let (rect, response) =
+        ui.allocate_exact_size(egui::vec2(size, size), egui::Sense::click());
+    if ui.is_rect_visible(rect) {
+        let dark = ui.visuals().dark_mode;
+        let hovered = response.hovered();
+        // X is symmetric under a 90° turn: it visibly spins on hover and
+        // spins back smoothly when the pointer leaves.
+        let target = if hovered {
+            std::f32::consts::FRAC_PI_2
+        } else {
+            0.0
+        };
+        let angle = ui.ctx().animate_value_with_time(id, target, 0.22);
+        if (angle - target).abs() > 0.001 {
+            ui.ctx().request_repaint();
+        }
+        let pressed = response.is_pointer_button_down_on();
+        let bg = if pressed {
+            if dark {
+                egui::Color32::from_rgb(48, 58, 82)
+            } else {
+                egui::Color32::from_rgb(216, 228, 248)
+            }
+        } else if hovered {
+            if dark {
+                egui::Color32::from_rgb(50, 55, 68)
+            } else {
+                egui::Color32::from_rgb(232, 236, 244)
+            }
+        } else {
+            egui::Color32::TRANSPARENT
+        };
+        let fg = if pressed {
+            theme::accent()
+        } else if hovered {
+            ui.visuals().text_color()
+        } else {
+            theme::muted_color(dark)
+        };
+        let painter = ui.painter();
+        painter.rect_filled(rect, egui::CornerRadius::same(7), bg);
+        let c = rect.center();
+        let half = 4.7_f32;
+        let (s, co) = angle.sin_cos();
+        let rot = |dx: f32, dy: f32| {
+            egui::pos2(c.x + dx * co - dy * s, c.y + dx * s + dy * co)
+        };
+        let stroke = egui::Stroke::new(1.7_f32, fg);
+        painter.line_segment([rot(-half, -half), rot(half, half)], stroke);
+        painter.line_segment([rot(-half, half), rot(half, -half)], stroke);
+    }
+    response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
+}
+
+fn modal(
+    ctx: &egui::Context,
+    id: &str,
+    title: impl Into<String>,
+    width: f32,
+    mut open: Option<&mut bool>,
+    add_contents: impl FnOnce(&mut egui::Ui),
+) {
+    let title = title.into();
+    let style = ctx.style();
+    let fill = style.visuals.window_fill;
+    let stroke = style.visuals.window_stroke;
+    let shadow = style.visuals.window_shadow;
+    let screen_center = ctx.screen_rect().center();
+
+    egui::Area::new(egui::Id::new(("rdrive-modal", id)))
+        .order(egui::Order::Middle)
+        .movable(true)
+        .pivot(egui::Align2::CENTER_CENTER)
+        .default_pos(screen_center)
+        .show(ctx, |ui| {
+            egui::Frame::new()
+                .fill(fill)
+                .stroke(stroke)
+                .shadow(shadow)
+                .corner_radius(egui::CornerRadius::same(12))
+                .inner_margin(egui::Margin::symmetric(12, 10))
+                .show(ui, |ui| {
+                    ui.set_width(width);
+                    ui.spacing_mut().item_spacing = egui::vec2(8.0, 5.0);
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new(title).strong().size(15.0));
+                        ui.with_layout(
+                            egui::Layout::right_to_left(egui::Align::Center),
+                            |ui| {
+                                if open.is_some()
+                                    && modal_close_button_clicked(
+                                        ui,
+                                        egui::Id::new(("rdrive-modal-close", id)),
+                                    )
+                                {
+                                    if let Some(flag) = open.as_deref_mut() {
+                                        *flag = false;
+                                    }
+                                }
+                            },
+                        );
+                    });
+                    ui.add_space(1.0);
+                    ui.separator();
+                    ui.add_space(3.0);
+                    add_contents(ui);
+                });
+        });
 }
 
 // ---------------------------------------------------------------------------
