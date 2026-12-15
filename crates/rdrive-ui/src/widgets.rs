@@ -129,6 +129,19 @@ pub fn button(ui: &mut egui::Ui, label: impl Into<String>, kind: BtnKind) -> egu
     button_enabled(ui, label, kind, true)
 }
 
+/// Splits a label starting with a Phosphor icon glyph (Private Use Area)
+/// from its visible text, so icon and text can be laid out and centred
+/// separately with a consistent gap.
+fn split_icon_label(label: &str) -> (Option<char>, &str) {
+    let mut chars = label.chars();
+    match chars.next() {
+        Some(c) if ('\u{E000}'..='\u{F8FF}').contains(&c) => {
+            (Some(c), chars.as_str().trim_start())
+        }
+        _ => (None, label),
+    }
+}
+
 pub fn button_enabled(
     ui: &mut egui::Ui,
     label: impl Into<String>,
@@ -145,14 +158,91 @@ pub fn button_enabled(
     } else {
         Color32::from_rgb(150, 156, 170)
     };
-    ui.scope(|ui| {
-        apply_palette(ui, &p, enabled);
-        let btn = egui::Button::new(RichText::new(label).size(13.5).color(text_color))
-            .corner_radius(egui::CornerRadius::same(8))
-            .min_size(egui::vec2(0.0, 32.0));
-        ui.add_enabled(enabled, btn)
-    })
-    .inner
+    let (icon, text) = split_icon_label(&label);
+
+    let font = egui::FontId::proportional(13.5);
+    let icon_font = egui::FontId::proportional(15.0);
+    let text_galley = ui
+        .painter()
+        .layout_no_wrap(text.to_string(), font.clone(), text_color);
+    let icon_galley = icon.map(|ic| {
+        ui.painter()
+            .layout_no_wrap(ic.to_string(), icon_font.clone(), text_color)
+    });
+
+    let gap = if icon_galley.is_some() && !text.is_empty() {
+        6.0
+    } else {
+        0.0
+    };
+    let icon_w = icon_galley.as_ref().map_or(0.0, |g| g.size().x);
+    let content_w = icon_w + gap + text_galley.size().x;
+    let content_h = text_galley
+        .size()
+        .y
+        .max(icon_galley.as_ref().map_or(0.0, |g| g.size().y));
+
+    let pad_x = 12.0;
+    let desired = egui::vec2(
+        (content_w + 2.0 * pad_x).max(0.0),
+        (content_h + 12.0).max(32.0),
+    );
+    let sense = if enabled {
+        egui::Sense::click()
+    } else {
+        egui::Sense::hover()
+    };
+    let (rect, response) = ui.allocate_exact_size(desired, sense);
+
+    if ui.is_rect_visible(rect) {
+        let (bg, border) = if !enabled {
+            let bg = if dark {
+                Color32::from_rgb(36, 40, 49)
+            } else {
+                Color32::from_rgb(236, 239, 245)
+            };
+            let border = if dark {
+                Color32::from_rgb(50, 55, 67)
+            } else {
+                Color32::from_rgb(218, 223, 233)
+            };
+            (bg, border)
+        } else if response.is_pointer_button_down_on() {
+            (p.active, p.border_hover)
+        } else if response.hovered() {
+            (p.hover, p.border_hover)
+        } else {
+            (p.bg, p.border)
+        };
+        let painter = ui.painter();
+        painter.rect(
+            rect,
+            egui::CornerRadius::same(8),
+            bg,
+            Stroke::new(1.0_f32, border),
+            egui::StrokeKind::Inside,
+        );
+        // Draw icon + text as one group, perfectly centred inside the button.
+        let start_x = rect.center().x - content_w / 2.0;
+        if let Some(icon_galley) = icon_galley {
+            let pos = egui::pos2(
+                start_x,
+                rect.center().y - icon_galley.size().y / 2.0,
+            );
+            painter.galley(pos, icon_galley, text_color);
+        }
+        let text_pos = egui::pos2(
+            start_x + icon_w + gap,
+            rect.center().y - text_galley.size().y / 2.0,
+        );
+        painter.galley(text_pos, text_galley, text_color);
+    }
+
+    if enabled {
+        response.on_hover_cursor(egui::CursorIcon::PointingHand)
+    } else {
+        response
+    }
 }
 
 /// Square icon-only button with a tooltip.
