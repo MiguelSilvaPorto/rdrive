@@ -61,7 +61,26 @@ impl Backend {
         match rdrive_rclone::list_remotes().await {
             Ok(mut remotes) => {
                 self.mounts.enrich(&mut remotes);
+                let usable: Vec<String> = remotes
+                    .iter()
+                    .filter(|r| !r.needs_auth)
+                    .map(|r| r.name.clone())
+                    .collect();
                 let _ = self.tx.send(BackendEvent::Remotes(remotes));
+                // Fetch storage usage automatically for every usable remote
+                // (e.g. right after a login completes), in parallel.
+                for remote in usable {
+                    let explorer = Arc::clone(&self.explorer);
+                    let tx = self.tx.clone();
+                    tokio::spawn(async move {
+                        let (about, provenance) = explorer.get_about(&remote, false).await;
+                        let _ = tx.send(BackendEvent::About {
+                            remote,
+                            about,
+                            provenance,
+                        });
+                    });
+                }
             }
             Err(e) => self.send_error(format!("Não foi possível listar as nuvens: {e}")),
         }
@@ -269,7 +288,7 @@ async fn handle_action(backend: Arc<Backend>, action: UiAction) {
             }
         }
         UiAction::RefreshAbout { remote } => {
-            let (about, provenance) = backend.explorer.get_about(&remote, false).await;
+            let (about, provenance) = backend.explorer.get_about(&remote, true).await;
             let _ = backend.tx.send(BackendEvent::About {
                 remote,
                 about,

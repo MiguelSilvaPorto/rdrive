@@ -284,27 +284,66 @@ fn draw_remote_card(
             ui.label(RichText::new(hint).small().color(theme::warn_color(dark)));
         }
 
-        if let Some(about) = vm.about_map.get(&remote.name).cloned() {
-            if let Some(total) = about.total.filter(|t| *t > 0) {
-                let used = about.used.unwrap_or(0).max(0) as f32;
-                let fraction = (used / total as f32).clamp(0.0, 1.0);
-                ui.add_space(6.0);
-                ui.horizontal(|ui| {
-                    ui.add(egui::ProgressBar::new(fraction).show_percentage());
-                    let used_txt = format_bytes(about.used.unwrap_or(0).max(0) as u64);
-                    let total_txt = format_bytes(total.max(0) as u64);
+        if !remote.needs_auth {
+            match vm.about_map.get(&remote.name).cloned() {
+                Some(about) if about.total.is_some_and(|t| t > 0) => {
+                    let total = about.total.unwrap_or(0).max(0);
+                    let used = about.used.unwrap_or(0).max(0);
+                    let fraction = (used as f32 / total as f32).clamp(0.0, 1.0);
+                    let used_txt = format_bytes(used as u64);
+                    let total_txt = format_bytes(total as u64);
                     let free_txt = about
                         .free
                         .map(|f| format!(" · {} livres", format_bytes(f.max(0) as u64)))
                         .unwrap_or_default();
-                    ui.label(
-                        RichText::new(format!("{used_txt} de {total_txt}{free_txt}")).small(),
-                    );
-                });
-            } else if let Some(used) = about.used {
-                ui.label(
-                    RichText::new(format!("Usado: {}", format_bytes(used.max(0) as u64))).small(),
-                );
+                    ui.add_space(8.0);
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            RichText::new(ph::HARD_DRIVES)
+                                .size(14.0)
+                                .color(theme::muted_color(dark)),
+                        );
+                        ui.label(
+                            RichText::new(format!(
+                                "Armazenamento: {used_txt} de {total_txt}{free_txt}"
+                            ))
+                            .small()
+                            .color(theme::muted_color(dark)),
+                        );
+                    });
+                    ui.add_space(2.0);
+                    ui.add(egui::ProgressBar::new(fraction).show_percentage());
+                }
+                Some(about) if about.used.is_some() => {
+                    ui.add_space(6.0);
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            RichText::new(ph::HARD_DRIVES)
+                                .size(14.0)
+                                .color(theme::muted_color(dark)),
+                        );
+                        ui.label(
+                            RichText::new(format!(
+                                "Armazenamento usado: {}",
+                                format_bytes(about.used.unwrap_or(0).max(0) as u64)
+                            ))
+                            .small()
+                            .color(theme::muted_color(dark)),
+                        );
+                    });
+                }
+                Some(_) => {}
+                None => {
+                    ui.add_space(6.0);
+                    ui.horizontal(|ui| {
+                        ui.spinner();
+                        ui.label(
+                            RichText::new("A consultar armazenamento...")
+                                .small()
+                                .color(theme::muted_color(dark)),
+                        );
+                    });
+                }
             }
         }
 
