@@ -80,6 +80,7 @@ impl Backend {
                     delete_permanently: remote.delete_permanently,
                     upload_threads: remote.upload_threads,
                     user_agent: remote.user_agent.clone(),
+                    remote_name: Some(remote.name.clone()),
                 },
             );
         }

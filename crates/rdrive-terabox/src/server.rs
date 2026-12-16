@@ -33,6 +33,7 @@ pub struct BridgeHandle {
     pub token: String,
     state: Arc<BridgeState>,
     task: tokio::task::JoinHandle<()>,
+    index_task: tokio::task::JoinHandle<()>,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -169,11 +170,40 @@ impl BridgeHandle {
                 tracing::warn!("Bridge WebDAV TeraBox terminou: {e}");
             }
         });
+        // Lightweight background metadata indexer: sequential `/api/list`
+        // requests only (no file transfers), persisted to disk so Explorer
+        // recursive discovery/deletion is instant instead of waiting on many
+        // network round-trips.
+        let crawler_state = Arc::clone(&state);
+        let index_task = tokio::spawn(async move {
+            loop {
+                let clients: Vec<Arc<TeraBoxClient>> = {
+                    let guard = crawler_state.accounts.read().await;
+                    guard.values().cloned().collect()
+                };
+                for client in clients {
+                    let updated = client
+                        .index_cycle(40, std::time::Duration::from_secs(15))
+                        .await;
+                    if updated > 0 {
+                        let (dirs, items) = client.index_stats().await;
+                        tracing::debug!(
+                            "Índice TeraBox atualizado: {} pasta(s) neste ciclo ({} em cache, {} itens)",
+                            updated,
+                            dirs,
+                            items
+                        );
+                    }
+                }
+                tokio::time::sleep(std::time::Duration::from_secs(4)).await;
+            }
+        });
         Ok(Self {
             port,
             token,
             state,
             task,
+            index_task,
         })
     }
 
@@ -192,6 +222,7 @@ impl BridgeHandle {
 
     pub fn abort(&self) {
         self.task.abort();
+        self.index_task.abort();
     }
 }
 
@@ -199,7 +230,10 @@ fn build_accounts(
     accounts: HashMap<String, TeraBoxConfig>,
 ) -> Result<HashMap<String, Arc<TeraBoxClient>>, String> {
     let mut result = HashMap::new();
-    for (name, config) in accounts {
+    for (name, mut config) in accounts {
+        if config.remote_name.is_none() {
+            config.remote_name = Some(name.clone());
+        }
         match TeraBoxClient::new(config) {
             Ok(client) => {
                 result.insert(name, Arc::new(client));
@@ -369,6 +403,9 @@ async fn resolve_item(client: &TeraBoxClient, path: &str) -> TBResult<Item> {
             download_link: String::new(),
         });
     }
+    if let Some(item) = client.cached_item(path).await {
+        return Ok(item);
+    }
     client.item_info(path, false).await
 }
 
@@ -453,7 +490,7 @@ async fn handle_request(
                 &item.md5,
             ));
             if item.is_dir() && (depth != "0") {
-                match client.list(&path).await {
+                match client.list_indexed(&path).await {
                     Ok(children) => {
                         for child in children {
                             let child_path = if path == "/" {

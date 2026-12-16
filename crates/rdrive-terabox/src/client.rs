@@ -10,11 +10,12 @@ use futures_util::stream::{self, StreamExt};
 use md5::compute as md5_compute;
 use percent_encoding::{utf8_percent_encode, AsciiSet, NON_ALPHANUMERIC};
 use regex::Regex;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use std::collections::{HashMap, HashSet};
 use std::fmt;
-use std::path::Path;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tokio::io::{AsyncReadExt, AsyncSeekExt};
 use tokio::sync::{Mutex, RwLock};
 
@@ -22,6 +23,10 @@ const APP_ID: &str = "250528";
 const DEFAULT_DOMAIN: &str = "https://www.terabox.com";
 const DEFAULT_UA: &str = "terabox;1.42.2.150;PC;PC-Windows;10.0.22631;WindowsTeraBox";
 const RETRY_CODES: &[u16] = &[429, 500, 502, 503, 504, 509];
+const INDEX_VERSION: u32 = 1;
+const INDEX_STALE_SECS: i64 = 300;
+const INDEX_MAX_DIRS: usize = 1500;
+const INDEX_REQUEST_DELAY_MS: u64 = 35;
 
 const QUERY_SET: &AsciiSet = &NON_ALPHANUMERIC
     .remove(b'-')
@@ -80,6 +85,7 @@ pub struct TeraBoxConfig {
     pub delete_permanently: bool,
     pub upload_threads: usize,
     pub user_agent: String,
+    pub remote_name: Option<String>,
 }
 
 impl Default for TeraBoxConfig {
@@ -90,11 +96,12 @@ impl Default for TeraBoxConfig {
             delete_permanently: false,
             upload_threads: 5,
             user_agent: DEFAULT_UA.to_string(),
+            remote_name: None,
         }
     }
 }
 
-#[derive(Debug, Clone, Default, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Item {
     #[serde(default)]
     pub fs_id: u64,
@@ -150,6 +157,99 @@ enum BodySpec {
     },
 }
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+struct CachedDir {
+    /// Unix timestamp of the last successful listing; 0 means discovered but
+    /// not yet listed.
+    #[serde(default)]
+    fetched_at: i64,
+    #[serde(default)]
+    children: Vec<Item>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct IndexCache {
+    #[serde(default = "index_version")]
+    version: u32,
+    #[serde(default)]
+    dirs: HashMap<String, CachedDir>,
+}
+
+fn index_version() -> u32 {
+    INDEX_VERSION
+}
+
+impl Default for IndexCache {
+    fn default() -> Self {
+        let mut dirs = HashMap::new();
+        dirs.insert("/".to_string(), CachedDir::default());
+        Self {
+            version: INDEX_VERSION,
+            dirs,
+        }
+    }
+}
+
+fn now_secs() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
+}
+
+fn index_file_path(remote_name: &str) -> PathBuf {
+    let safe: String = remote_name
+        .chars()
+        .map(|c| {
+            if c.is_alphanumeric() || c == '_' || c == '-' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    dirs::data_local_dir()
+        .or_else(dirs::config_dir)
+        .unwrap_or_else(std::env::temp_dir)
+        .join("rdrive")
+        .join("terabox-index")
+        .join(format!("{safe}.json"))
+}
+
+fn load_index(path: &Path) -> IndexCache {
+    let mut cache = std::fs::read_to_string(path)
+        .ok()
+        .and_then(|s| serde_json::from_str::<IndexCache>(&s).ok())
+        .filter(|c| c.version == INDEX_VERSION)
+        .unwrap_or_default();
+    if cache.version != INDEX_VERSION {
+        cache = IndexCache::default();
+    }
+    cache
+        .dirs
+        .entry("/".to_string())
+        .or_insert_with(CachedDir::default);
+    cache
+}
+
+fn persist_index_blocking(path: &Path, cache: &IndexCache) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|e| format!("Criar {}: {e}", parent.display()))?;
+    }
+    let bytes = serde_json::to_vec(cache)
+        .map_err(|e| format!("Serializar índice TeraBox: {e}"))?;
+    let tmp = path.with_extension("json.tmp");
+    std::fs::write(&tmp, &bytes)
+        .map_err(|e| format!("Escrever {}: {e}", tmp.display()))?;
+    if std::fs::rename(&tmp, path).is_err() {
+        std::fs::copy(&tmp, path)
+            .map_err(|e| format!("Substituir {}: {e}", path.display()))?;
+        let _ = std::fs::remove_file(&tmp);
+    }
+    Ok(())
+}
+
 pub struct TeraBoxClient {
     http: reqwest::Client,
     short_cookie: String,
@@ -161,6 +261,8 @@ pub struct TeraBoxClient {
     is_premium: Mutex<Option<bool>>,
     delete_permanently: bool,
     upload_threads: usize,
+    index: RwLock<IndexCache>,
+    index_path: Option<PathBuf>,
 }
 
 impl TeraBoxClient {
@@ -168,6 +270,15 @@ impl TeraBoxClient {
         let normalized = rdrive_core::normalize_terabox_cookie(&config.cookie)
             .map_err(|e| TeraBoxError::new(0, e))?;
         let cookie = normalized.header;
+        let index_path = config
+            .remote_name
+            .as_deref()
+            .filter(|n| !n.trim().is_empty())
+            .map(index_file_path);
+        let index = index_path
+            .as_deref()
+            .map(load_index)
+            .unwrap_or_default();
         let domain = if config.domain.starts_with("http://") || config.domain.starts_with("https://") {
             config.domain.trim_end_matches('/').to_string()
         } else {
@@ -197,7 +308,219 @@ impl TeraBoxClient {
             is_premium: Mutex::new(None),
             delete_permanently: config.delete_permanently,
             upload_threads: config.upload_threads.max(1),
+            index: RwLock::new(index),
+            index_path,
         })
+    }
+
+    fn norm_dir(path: &str) -> String {
+        let p = Self::tb_path(path);
+        if p.len() > 1 {
+            p.trim_end_matches('/').to_string()
+        } else {
+            p
+        }
+    }
+
+    fn child_path(dir: &str, name: &str) -> String {
+        if dir == "/" {
+            format!("/{name}")
+        } else {
+            format!("{}/{}", dir.trim_end_matches('/'), name)
+        }
+    }
+
+    fn parent_dir(path: &str) -> String {
+        let path = Self::tb_path(path);
+        match path.rfind('/') {
+            Some(0) | None => "/".to_string(),
+            Some(idx) => path[..idx].to_string(),
+        }
+    }
+
+    fn file_name_of(path: &str) -> String {
+        Self::tb_path(path)
+            .rsplit('/')
+            .next()
+            .unwrap_or("")
+            .to_string()
+    }
+
+    async fn persist_index(&self) {
+        let Some(path) = self.index_path.clone() else {
+            return;
+        };
+        let cache = self.index.read().await.clone();
+        let _ = tokio::task::spawn_blocking(move || persist_index_blocking(&path, &cache)).await;
+    }
+
+    fn invalidate_dir_subtree(cache: &mut IndexCache, path: &str) {
+        let prefix = format!("{}/", path.trim_end_matches('/'));
+        cache
+            .dirs
+            .retain(|key, _| key != path && !key.starts_with(&prefix));
+    }
+
+    fn remove_path_from_cache(cache: &mut IndexCache, path: &str) {
+        let parent = Self::parent_dir(path);
+        let name = Self::file_name_of(path);
+        if let Some(dir) = cache.dirs.get_mut(&parent) {
+            if dir.fetched_at > 0 {
+                dir.children
+                    .retain(|child| !child.name.eq_ignore_ascii_case(&name));
+            }
+        }
+        Self::invalidate_dir_subtree(cache, path);
+    }
+
+    async fn cache_remove_path(&self, path: &str) {
+        let path = Self::norm_dir(path);
+        let mut cache = self.index.write().await;
+        Self::remove_path_from_cache(&mut cache, &path);
+    }
+
+    async fn cache_upsert_child(&self, parent: &str, item: Item) {
+        let parent = Self::norm_dir(parent);
+        let path = if !item.path.is_empty() {
+            Self::norm_dir(&item.path)
+        } else {
+            Self::child_path(&parent, &item.name)
+        };
+        let mut cache = self.index.write().await;
+        if let Some(dir) = cache.dirs.get_mut(&parent) {
+            if dir.fetched_at > 0 {
+                if let Some(existing) = dir
+                    .children
+                    .iter_mut()
+                    .find(|c| c.name.eq_ignore_ascii_case(&item.name))
+                {
+                    *existing = item.clone();
+                } else {
+                    dir.children.push(item.clone());
+                }
+            }
+        }
+        if item.is_dir() && cache.dirs.len() < INDEX_MAX_DIRS {
+            cache
+                .dirs
+                .entry(path)
+                .or_insert_with(CachedDir::default);
+        }
+    }
+
+    async fn cache_invalidate_dir(&self, dir: &str) {
+        let dir = Self::norm_dir(dir);
+        let mut cache = self.index.write().await;
+        Self::invalidate_dir_subtree(&mut cache, &dir);
+    }
+
+    /// Returns a previously indexed item (from a parent directory listing)
+    /// without any network request.
+    pub async fn cached_item(&self, path: &str) -> Option<Item> {
+        let path = Self::norm_dir(path);
+        if path == "/" {
+            return None;
+        }
+        let parent = Self::parent_dir(&path);
+        let name = Self::file_name_of(&path);
+        let cache = self.index.read().await;
+        let dir = cache.dirs.get(&parent)?;
+        if dir.fetched_at <= 0 {
+            return None;
+        }
+        dir.children
+            .iter()
+            .find(|child| child.name.eq_ignore_ascii_case(&name))
+            .cloned()
+    }
+
+    /// Lists a directory preferring the in-memory/disk metadata index. Only a
+    /// cache miss hits the TeraBox API; stale entries are refreshed by the
+    /// lightweight background crawler.
+    pub async fn list_indexed(&self, path: &str) -> TBResult<Vec<Item>> {
+        let dir = Self::norm_dir(path);
+        {
+            let cache = self.index.read().await;
+            if let Some(cached) = cache.dirs.get(&dir) {
+                if cached.fetched_at > 0 {
+                    return Ok(cached.children.clone());
+                }
+            }
+        }
+        self.list(&dir).await
+    }
+
+    pub async fn index_stats(&self) -> (usize, usize) {
+        let cache = self.index.read().await;
+        let fetched = cache
+            .dirs
+            .values()
+            .filter(|d| d.fetched_at > 0)
+            .count();
+        let items = cache.dirs.values().map(|d| d.children.len()).sum();
+        (fetched, items)
+    }
+
+    /// One lightweight background indexing batch: walks at most `max_dirs`
+    /// uncached/stale directories sequentially (metadata only, no file
+    /// downloads) until `deadline`.
+    pub async fn index_cycle(&self, max_dirs: usize, deadline: Duration) -> usize {
+        let started = Instant::now();
+        let mut processed: HashSet<String> = HashSet::new();
+        let mut visited = 0usize;
+        loop {
+            if visited >= max_dirs || started.elapsed() >= deadline {
+                break;
+            }
+            let now = now_secs();
+            let next = {
+                let cache = self.index.read().await;
+                let mut candidates: Vec<(String, i64)> = cache
+                    .dirs
+                    .iter()
+                    .filter(|(path, dir)| {
+                        !processed.contains(*path)
+                            && (dir.fetched_at == 0 || now.saturating_sub(dir.fetched_at) >= INDEX_STALE_SECS)
+                    })
+                    .map(|(path, dir)| (path.clone(), dir.fetched_at))
+                    .collect();
+                candidates.sort_by_key(|(path, fetched_at)| {
+                    // Breadth-first: index shallow/top-level folders first so
+                    // Explorer discovery is fast where users look first, then
+                    // go deeper; stale directories are refreshed oldest-first.
+                    (
+                        if *fetched_at == 0 { 0 } else { 1 },
+                        if *fetched_at == 0 {
+                            path.matches('/').count()
+                        } else {
+                            0
+                        },
+                        *fetched_at,
+                        path.clone(),
+                    )
+                });
+                candidates.into_iter().next().map(|(path, _)| path)
+            };
+            let Some(dir) = next else {
+                break;
+            };
+            processed.insert(dir.clone());
+            match self.list(&dir).await {
+                Ok(_) => {
+                    visited += 1;
+                }
+                Err(e) => {
+                    tracing::debug!("Índice TeraBox: falha ao listar '{dir}': {e}");
+                }
+            }
+            if INDEX_REQUEST_DELAY_MS > 0 {
+                tokio::time::sleep(Duration::from_millis(INDEX_REQUEST_DELAY_MS)).await;
+            }
+        }
+        if visited > 0 {
+            self.persist_index().await;
+        }
+        visited
     }
 
     fn tb_path(path: &str) -> String {
@@ -399,7 +722,7 @@ impl TeraBoxClient {
     }
 
     pub async fn list(&self, path: &str) -> TBResult<Vec<Item>> {
-        let dir = Self::tb_path(path);
+        let dir = Self::norm_dir(path);
         let mut items = Vec::new();
         let mut page = 1u32;
         loop {
@@ -424,7 +747,10 @@ impl TeraBoxClient {
                 .unwrap_or_default();
             let count = list.len();
             for entry in list {
-                if let Ok(item) = serde_json::from_value::<Item>(entry) {
+                if let Ok(mut item) = serde_json::from_value::<Item>(entry) {
+                    if item.path.is_empty() {
+                        item.path = Self::child_path(&dir, &item.name);
+                    }
                     items.push(item);
                 }
             }
@@ -432,6 +758,27 @@ impl TeraBoxClient {
                 break;
             }
             page += 1;
+        }
+        {
+            let mut cache = self.index.write().await;
+            cache.dirs.insert(
+                dir.clone(),
+                CachedDir {
+                    fetched_at: now_secs(),
+                    children: items.clone(),
+                },
+            );
+            for item in &items {
+                if item.is_dir() {
+                    let child = Self::child_path(&dir, &item.name);
+                    if cache.dirs.len() < INDEX_MAX_DIRS {
+                        cache
+                            .dirs
+                            .entry(child)
+                            .or_insert_with(CachedDir::default);
+                    }
+                }
+            }
         }
         Ok(items)
     }
@@ -481,7 +828,7 @@ impl TeraBoxClient {
     }
 
     pub async fn mkdir(&self, path: &str) -> TBResult<()> {
-        let path = Self::tb_path(path);
+        let path = Self::norm_dir(path);
         if path == "/" {
             return Ok(());
         }
@@ -491,7 +838,7 @@ impl TeraBoxClient {
             Vec::new(),
             BodySpec::Multipart {
                 fields: vec![
-                    ("path".to_string(), path),
+                    ("path".to_string(), path.clone()),
                     ("isdir".to_string(), "1".to_string()),
                     ("rtype".to_string(), "0".to_string()),
                 ],
@@ -500,8 +847,28 @@ impl TeraBoxClient {
             true,
             false,
         )
-        .await
-        .map(|_| ())
+        .await?;
+        let parent = Self::parent_dir(&path);
+        let name = Self::file_name_of(&path);
+        self.cache_upsert_child(
+            &parent,
+            Item {
+                fs_id: 0,
+                name,
+                path: path.clone(),
+                md5: String::new(),
+                size: 0,
+                category: 0,
+                isdir: 1,
+                share: 0,
+                server_ctime: now_secs(),
+                server_mtime: now_secs(),
+                download_link: String::new(),
+            },
+        )
+        .await;
+        self.persist_index().await;
+        Ok(())
     }
 
     pub async fn ensure_dir(&self, path: &str) -> TBResult<()> {
@@ -622,7 +989,13 @@ impl TeraBoxClient {
             .iter()
             .map(|p| json!({ "path": Self::tb_path(p) }))
             .collect();
-        self.operation("delete", items).await
+        self.operation("delete", items).await?;
+        for path in paths {
+            let normalized = Self::norm_dir(path);
+            self.cache_remove_path(&normalized).await;
+        }
+        self.persist_index().await;
+        Ok(())
     }
 
     pub async fn move_path(
@@ -640,7 +1013,24 @@ impl TeraBoxClient {
         if overwrite {
             item["ondup"] = json!("overwrite");
         }
-        self.operation("move", vec![item]).await
+        self.operation("move", vec![item]).await?;
+        let src_parent = Self::parent_dir(src);
+        let dst_parent = Self::norm_dir(dest_dir);
+        {
+            let mut cache = self.index.write().await;
+            let src_name = Self::file_name_of(src);
+            if let Some(dir) = cache.dirs.get_mut(&src_parent) {
+                if dir.fetched_at > 0 {
+                    dir.children
+                        .retain(|child| !child.name.eq_ignore_ascii_case(&src_name));
+                }
+            }
+            // Destination parent may have been overwritten; refresh lazily.
+            Self::invalidate_dir_subtree(&mut cache, &dst_parent);
+            Self::invalidate_dir_subtree(&mut cache, &Self::norm_dir(src));
+        }
+        self.persist_index().await;
+        Ok(())
     }
 
     pub async fn copy_path(
@@ -658,7 +1048,11 @@ impl TeraBoxClient {
         if overwrite {
             item["ondup"] = json!("overwrite");
         }
-        self.operation("copy", vec![item]).await
+        self.operation("copy", vec![item]).await?;
+        let dst_parent = Self::norm_dir(dest_dir);
+        self.cache_invalidate_dir(&dst_parent).await;
+        self.persist_index().await;
+        Ok(())
     }
 
     pub async fn clear_recycle_bin(&self) -> TBResult<()> {
@@ -1081,6 +1475,26 @@ impl TeraBoxClient {
                     let server_md5 = value.get("md5").and_then(|v| v.as_str()).unwrap_or("");
                     let final_md5 = Self::decode_md5(server_md5);
                     if final_md5.eq_ignore_ascii_case(&control_md5) {
+                        let parent = Self::parent_dir(&path);
+                        let name = Self::file_name_of(&path);
+                        self.cache_upsert_child(
+                            &parent,
+                            Item {
+                                fs_id: 0,
+                                name,
+                                path: path.clone(),
+                                md5: final_md5,
+                                size,
+                                category: 0,
+                                isdir: 0,
+                                share: 0,
+                                server_ctime: now_secs(),
+                                server_mtime: now_secs(),
+                                download_link: String::new(),
+                            },
+                        )
+                        .await;
+                        self.persist_index().await;
                         return Ok(());
                     }
                     last_error = Some(TeraBoxError::new(
@@ -1100,5 +1514,78 @@ impl TeraBoxClient {
             }
         }
         Err(last_error.unwrap_or_else(|| TeraBoxError::new(0, "Falha ao criar ficheiro no TeraBox.")))
+    }
+}
+
+#[cfg(test)]
+mod index_tests {
+    use super::*;
+
+    fn test_item(name: &str, path: &str, is_dir: bool, size: i64) -> Item {
+        Item {
+            fs_id: 1,
+            name: name.to_string(),
+            path: path.to_string(),
+            md5: if is_dir { String::new() } else { "abc".to_string() },
+            size,
+            category: 0,
+            isdir: if is_dir { 1 } else { 0 },
+            share: 0,
+            server_ctime: 1,
+            server_mtime: 1,
+            download_link: String::new(),
+        }
+    }
+
+    #[tokio::test]
+    async fn metadata_index_serves_cached_listing_without_network() {
+        let client = TeraBoxClient::new(TeraBoxConfig {
+            cookie: "ndus=IndexUnitTestCookie12345678901234567890".to_string(),
+            ..Default::default()
+        })
+        .unwrap();
+        {
+            let mut cache = client.index.write().await;
+            cache.dirs.insert(
+                "/".to_string(),
+                CachedDir {
+                    fetched_at: now_secs(),
+                    children: vec![test_item("jogos", "/jogos", true, 0)],
+                },
+            );
+            cache.dirs.insert(
+                "/jogos".to_string(),
+                CachedDir {
+                    fetched_at: now_secs(),
+                    children: vec![
+                        test_item("game.bin", "/jogos/game.bin", false, 123),
+                        test_item("sub", "/jogos/sub", true, 0),
+                    ],
+                },
+            );
+        }
+        // Must be served from cache with no API call (fake cookie would fail
+        // any live request).
+        let root = client.list_indexed("/").await.unwrap();
+        assert_eq!(root.len(), 1);
+        let games = client.list_indexed("/jogos").await.unwrap();
+        assert_eq!(games.len(), 2);
+        let item = client.cached_item("/jogos/game.bin").await.unwrap();
+        assert_eq!(item.size, 123);
+        assert!(client.cached_item("/jogos/missing.bin").await.is_none());
+
+        client.cache_remove_path("/jogos/game.bin").await;
+        assert!(client.cached_item("/jogos/game.bin").await.is_none());
+        assert_eq!(client.list_indexed("/jogos").await.unwrap().len(), 1);
+
+        client
+            .cache_upsert_child("/jogos", test_item("new.bin", "/jogos/new.bin", false, 9))
+            .await;
+        assert_eq!(client.cached_item("/jogos/new.bin").await.unwrap().size, 9);
+
+        client.cache_remove_path("/jogos/sub").await;
+        let (dirs, items) = client.index_stats().await;
+        assert!(dirs >= 2);
+        assert!(items >= 2);
     }
 }

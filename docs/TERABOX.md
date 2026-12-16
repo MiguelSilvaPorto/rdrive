@@ -82,6 +82,15 @@ sessão). Quando expirar, as operações falham com erro de autenticação:
 - O cliente Rust tenta novamente pedidos de rede que falhem/timeout e preserva
   a data de modificação das pastas na listagem WebDAV (o backend Go original
   devolvia datas vazias nas pastas).
+- **Índice de metadados em segundo plano**: a bridge mantém um índice leve
+  (apenas listagens `/api/list`, sem descarregar ficheiros) em memória e em
+  `%LOCALAPPDATA%\rdrive\terabox-index\<remote>.json`, atualizado por um
+  crawler sequencial com limites por ciclo (40 pastas / 15 s, pausa de 35 ms
+  entre pedidos) e refresco de entradas com mais de 5 minutos. `PROPFIND` e
+  `Getattr` usam o índice quando disponível, pelo que a descoberta/eliminação
+  recursiva no Explorador do Windows (ex.: pasta com centenas de itens) deixa
+  de esperar por dezenas de chamadas à API; criações/remoções/upload feitos
+  pelo mount atualizam o índice localmente.
 - A bridge WebDAV usa porta e token persistentes (`%LOCALAPPDATA%\rdrive\terabox-bridge.json`)
   para que montagens adotadas após reinício/hot-swap continuem a funcionar; ao
   arrancar, montagens TeraBox adoptadas de um processo anterior são desmontadas
