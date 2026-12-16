@@ -43,6 +43,17 @@ inclui uma extensão de browser que lê os cookies `HttpOnly` via API
 1. No modal **Nova nuvem** do Rdrive, provedor **TeraBox**, nome à escolha
    (ex.: `terabox`).
 2. Cola o cookie no campo **Cookie** (obrigatório) e clica **Criar remote**.
+   - O Rdrive aceita e normaliza automaticamente o cookie completo copiado
+     pela extensão (`ndus=...; lang=en`), com prefixo `Cookie:`, atributos
+     (`Path=/; HttpOnly`), várias linhas, JSON ou `cookies.txt` (Netscape), ou
+     apenas o valor `ndus`. O header guardado em `rclone.conf` fica sempre
+     normalizado com `ndus` primeiro.
+   - Se colares o cookie por engano no campo **Nome**, o Rdrive move-o
+     automaticamente para **Cookie**; nomes de remote com espaços ou
+     caracteres inválidos são ajustados sozinhos (ex.: `Meu Projeto` →
+     `Meu_Projeto`).
+   - Se faltar o cookie `ndus`, a app mostra um erro claro antes de criar o
+     remote.
 3. O Rdrive guarda o remote em `rclone.conf` e inicia automaticamente o bridge
    WebDAV local. A nuvem aparece nos cartões e podes **Montar** (Unidade de rede
    ou Disco local), **Explorar**, **Transferir**, ver **Armazenamento** e

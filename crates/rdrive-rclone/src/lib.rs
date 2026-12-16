@@ -677,16 +677,10 @@ async fn set_config_values(remote: &str, values: &[(&str, &str)]) -> Result<(), 
 /// extension or just the value of the `ndus` cookie.
 pub async fn update_terabox_cookie(remote: &str, cookie: &str) -> Result<String, String> {
     let remote = remote.trim().trim_end_matches(':');
-    let mut cookie = cookie.trim();
-    if cookie
-        .get(..7)
-        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("cookie:"))
-    {
-        cookie = cookie[7..].trim();
-    }
-    if cookie.is_empty() {
+    if cookie.trim().is_empty() {
         return Err("O cookie do TeraBox não pode estar vazio.".to_string());
     }
+    let normalized = rdrive_core::normalize_terabox_cookie(cookie)?;
     let dump = config_dump().await;
     let Some(entry) = dump.get(remote) else {
         return Err(format!("Remote '{remote}' não encontrado em rclone.conf."));
@@ -700,8 +694,11 @@ pub async fn update_terabox_cookie(remote: &str, cookie: &str) -> Result<String,
             "O remote '{remote}' não é do tipo TeraBox (tipo atual: {kind})."
         ));
     }
-    set_config_values(remote, &[("cookie", cookie)]).await?;
-    Ok(format!("Cookie do TeraBox atualizado para '{remote}'."))
+    set_config_values(remote, &[("cookie", &normalized.header)]).await?;
+    Ok(format!(
+        "Cookie do TeraBox atualizado para '{remote}' (ndus reconhecido; {} cookie(s)).",
+        normalized.cookies.len()
+    ))
 }
 
 /// Configuration of a configured TeraBox remote read from rclone.conf.
@@ -723,10 +720,17 @@ pub async fn terabox_remotes() -> Vec<TeraboxRemoteConfig> {
         if entry.get("type").and_then(|v| v.as_str()) != Some("terabox") {
             continue;
         }
-        let cookie = entry_value(entry, "cookie");
-        if cookie.trim().is_empty() {
+        let raw_cookie = entry_value(entry, "cookie");
+        if raw_cookie.trim().is_empty() {
             continue;
         }
+        let cookie = match rdrive_core::normalize_terabox_cookie(&raw_cookie) {
+            Ok(normalized) => normalized.header,
+            Err(e) => {
+                tracing::warn!("Cookie TeraBox inválido no remote '{name}': {e}");
+                raw_cookie
+            }
+        };
         let domain = {
             let value = entry_value(entry, "domain");
             if value.trim().is_empty() {
@@ -1226,43 +1230,59 @@ pub async fn create_remote(
     provider: String,
     options: Vec<(String, String)>,
 ) -> Result<String, String> {
+    let provider = provider.trim().to_string();
+    if provider == "terabox" {
+        let mut name = name.trim().to_string();
+        let mut raw_cookie = options
+            .iter()
+            .find(|(key, _)| key == "cookie")
+            .map(|(_, value)| value.trim().to_string())
+            .unwrap_or_default();
+        // If the user pasted the full cookie in the Nome field by mistake,
+        // move it to the cookie field and choose a safe default name.
+        if raw_cookie.is_empty() && rdrive_core::looks_like_terabox_cookie(&name) {
+            raw_cookie = name.clone();
+            name = "terabox".to_string();
+        }
+        if name.is_empty()
+            || !rdrive_core::is_valid_remote_name(&name)
+            || rdrive_core::looks_like_terabox_cookie(&name)
+        {
+            name = rdrive_core::sanitize_remote_name(&name, "terabox");
+            if rdrive_core::looks_like_terabox_cookie(&name) {
+                name = "terabox".to_string();
+            }
+        }
+        if raw_cookie.is_empty() {
+            return Err(
+                "O cookie do TeraBox é obrigatório: copia-o com a extensão Rdrive e cola no campo Cookie."
+                    .to_string(),
+            );
+        }
+        let normalized = rdrive_core::normalize_terabox_cookie(&raw_cookie)?;
+        if config_dump().await.contains_key(&name) {
+            return Err(format!("Já existe um remote chamado '{name}'."));
+        }
+        add_remote_section(
+            &name,
+            &[("type", "terabox"), ("cookie", &normalized.header)],
+        )
+        .await?;
+        return Ok(format!(
+            "Remote '{name}' criado com sucesso (cookie TeraBox reconhecido: ndus presente)."
+        ));
+    }
+
     let name = name.trim().to_string();
     if name.is_empty() {
         return Err("Informe um nome para o remote.".to_string());
     }
-    if !name
-        .chars()
-        .all(|c| c.is_alphanumeric() || c == '_' || c == '-')
-    {
+    if !rdrive_core::is_valid_remote_name(&name) {
         return Err("O nome do remote só pode conter letras, números, '-' e '_'.".to_string());
     }
 
     if config_dump().await.contains_key(&name) {
         return Err(format!("Já existe um remote chamado '{name}'."));
-    }
-
-    if provider == "terabox" {
-        let cookie = options
-            .iter()
-            .find(|(key, _)| key == "cookie")
-            .map(|(_, value)| value.trim().to_string())
-            .unwrap_or_default();
-        if cookie.is_empty() {
-            return Err("O cookie do TeraBox é obrigatório.".to_string());
-        }
-        let cookie = if cookie
-            .get(..7)
-            .is_some_and(|p| p.eq_ignore_ascii_case("cookie:"))
-        {
-            cookie[7..].trim().to_string()
-        } else {
-            cookie
-        };
-        if cookie.is_empty() {
-            return Err("O cookie do TeraBox é obrigatório.".to_string());
-        }
-        add_remote_section(&name, &[("type", "terabox"), ("cookie", &cookie)]).await?;
-        return Ok(format!("Remote '{name}' criado com sucesso."));
     }
 
     // rclone writes the remote entry before OAuth finishes; if the user closes

@@ -9,6 +9,7 @@ pub mod cache_dto;
 pub mod error;
 pub mod events;
 pub mod models;
+pub mod terabox;
 
 pub use actions::{PathTarget, UiAction};
 pub use models::StorageUsageItem;
@@ -17,6 +18,10 @@ pub use cache_dto::{
 };
 pub use error::{RdriveError, RdriveResult};
 pub use events::{BackendEvent, ToastKind};
+pub use terabox::{
+    is_valid_remote_name, looks_like_terabox_cookie, normalize_terabox_cookie,
+    sanitize_remote_name, NormalizedTeraBoxCookie,
+};
 pub use models::{
     format_bytes, AppSettings, CloudCategory, CloudEntry, CloudProvider, FilePreview,
     MountSettings, ProviderOption, RemoteAbout, RemoteDrive, SharedDriveEntry, SyncPair,

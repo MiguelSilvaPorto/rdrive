@@ -65,6 +65,61 @@ async fn terabox_config_is_written_and_exposed_through_webdav_bridge_config() {
     assert!(!after.contains("[tb2]"));
     assert!(after.contains("[terabox]"));
 
+    // Full cookies and names with spaces are normalized automatically.
+    rdrive_rclone::delete_remote("terabox".to_string())
+        .await
+        .expect("delete seed terabox remote");
+    let created = rdrive_rclone::create_remote(
+        "Meu TeraBox HDD".to_string(),
+        "terabox".to_string(),
+        vec![(
+            "cookie".to_string(),
+            "Cookie: ndus=FullCookieValue12345678901234567890; lang=pt; Path=/; HttpOnly".to_string(),
+        )],
+    )
+    .await
+    .expect("create with full cookie");
+    assert!(created.contains("Meu_TeraBox_HDD"), "{created}");
+    let remotes = rdrive_rclone::terabox_remotes().await;
+    assert_eq!(remotes.len(), 1);
+    assert_eq!(remotes[0].name, "Meu_TeraBox_HDD");
+    assert_eq!(
+        remotes[0].cookie,
+        "ndus=FullCookieValue12345678901234567890; lang=pt"
+    );
+    rdrive_rclone::update_terabox_cookie(
+        "Meu_TeraBox_HDD",
+        "ndus=UpdatedCookie123456789012345678901234; lang=en\nlang=pt",
+    )
+    .await
+    .expect("update with full cookie");
+    let remotes = rdrive_rclone::terabox_remotes().await;
+    assert_eq!(
+        remotes[0].cookie,
+        "ndus=UpdatedCookie123456789012345678901234; lang=en"
+    );
+
+    // Pasting the cookie in the Nome field moves it to Cookie and falls back
+    // to a safe default remote name.
+    rdrive_rclone::delete_remote("Meu_TeraBox_HDD".to_string())
+        .await
+        .expect("delete named terabox remote");
+    let cookie_in_name = "ndus=CookieInName123456789012345678901234; lang=en; Path=/";
+    let created = rdrive_rclone::create_remote(
+        cookie_in_name.to_string(),
+        "terabox".to_string(),
+        vec![],
+    )
+    .await
+    .expect("cookie pasted in name");
+    assert!(created.contains("terabox"), "{created}");
+    let remotes = rdrive_rclone::terabox_remotes().await;
+    assert_eq!(remotes[0].name, "terabox");
+    assert_eq!(
+        remotes[0].cookie,
+        "ndus=CookieInName123456789012345678901234; lang=en"
+    );
+
     match previous {
         Some(v) => std::env::set_var("RCLONE_CONFIG", v),
         None => std::env::remove_var("RCLONE_CONFIG"),

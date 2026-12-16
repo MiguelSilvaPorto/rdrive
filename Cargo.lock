@@ -3689,6 +3689,7 @@ name = "rdrive-core"
 version = "0.2.0"
 dependencies = [
  "serde",
+ "serde_json",
  "thiserror 2.0.21",
 ]
 
@@ -3750,6 +3751,7 @@ dependencies = [
  "serde_json",
  "sysinfo",
  "tokio",
+ "tracing",
 ]
 
 [[package]]
@@ -3782,6 +3784,7 @@ dependencies = [
  "futures-util",
  "md5",
  "percent-encoding",
+ "rdrive-core",
  "regex",
  "reqwest",
  "serde",

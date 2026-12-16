@@ -165,16 +165,9 @@ pub struct TeraBoxClient {
 
 impl TeraBoxClient {
     pub fn new(config: TeraBoxConfig) -> TBResult<Self> {
-        let mut cookie = config.cookie.trim().to_string();
-        if cookie.len() >= 2 && cookie.starts_with('"') && cookie.ends_with('"') {
-            cookie = cookie[1..cookie.len() - 1].to_string();
-        }
-        if cookie.is_empty() {
-            return Err(TeraBoxError::new(0, "O cookie do TeraBox está vazio."));
-        }
-        if !cookie.contains('=') {
-            cookie = format!("ndus={cookie}; lang=en");
-        }
+        let normalized = rdrive_core::normalize_terabox_cookie(&config.cookie)
+            .map_err(|e| TeraBoxError::new(0, e))?;
+        let cookie = normalized.header;
         let domain = if config.domain.starts_with("http://") || config.domain.starts_with("https://") {
             config.domain.trim_end_matches('/').to_string()
         } else {

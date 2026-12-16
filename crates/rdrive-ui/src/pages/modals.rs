@@ -454,7 +454,7 @@ pub fn draw(ctx: &egui::Context, vm: &mut ViewModel, actions: &mut Vec<UiAction>
                 } else if draft.provider == "terabox" {
                     ui.add_space(3.0);
                     ui.label(
-                        RichText::new("TeraBox (Rust): inicia sessão em terabox.com no browser e usa a extensão em extensions/terabox-cookie (Carregar sem compactação) para copiar o cookie. O Rdrive fala diretamente com o TeraBox e expõe-no ao rclone por WebDAV local. Cola aqui o cookie completo ou apenas o valor ndus.")
+                        RichText::new("TeraBox (Rust): inicia sessão em terabox.com no browser e usa a extensão em extensions/terabox-cookie (Carregar sem compactação) para copiar o cookie. Podes colar o cookie completo (com ou sem 'Cookie:', várias linhas, JSON ou só o valor ndus): o Rdrive normaliza-o automaticamente e extrai o ndus. O nome do remote é ajustado automaticamente se tiver espaços/caracteres inválidos.")
                             .small()
                             .color(theme::muted_color(ui.visuals().dark_mode)),
                     );
@@ -532,6 +532,59 @@ pub fn draw(ctx: &egui::Context, vm: &mut ViewModel, actions: &mut Vec<UiAction>
                                 if masked { edit.password(true) } else { edit },
                             );
                         });
+                    }
+                }
+
+                if draft.provider == "terabox" {
+                    let cookie_raw = draft
+                        .option_values
+                        .get("cookie")
+                        .cloned()
+                        .unwrap_or_default();
+                    let name_trim = draft.name.trim().to_string();
+                    if !cookie_raw.trim().is_empty() {
+                        match rdrive_core::normalize_terabox_cookie(&cookie_raw) {
+                            Ok(normalized) => {
+                                ui.label(
+                                    RichText::new(format!(
+                                        "{}  Cookie reconhecido: ndus presente ({} cookie(s)); será normalizado ao guardar.",
+                                        ph::CHECK_CIRCLE,
+                                        normalized.cookies.len()
+                                    ))
+                                    .small()
+                                    .color(theme::success_color(ui.visuals().dark_mode)),
+                                );
+                            }
+                            Err(e) => {
+                                ui.label(
+                                    RichText::new(format!("{}  {e}", ph::WARNING))
+                                        .small()
+                                        .color(theme::warn_color(ui.visuals().dark_mode)),
+                                );
+                            }
+                        }
+                    }
+                    if !name_trim.is_empty() {
+                        if cookie_raw.trim().is_empty()
+                            && rdrive_core::looks_like_terabox_cookie(&name_trim)
+                        {
+                            ui.label(
+                                RichText::new("Parece que colaste o cookie no campo Nome; ao criar será movido automaticamente para Cookie.")
+                                    .small()
+                                    .color(theme::warn_color(ui.visuals().dark_mode)),
+                            );
+                        } else if !rdrive_core::is_valid_remote_name(&name_trim) {
+                            let suggested =
+                                rdrive_core::sanitize_remote_name(&name_trim, "terabox");
+                            ui.label(
+                                RichText::new(format!(
+                                    "O nome do remote será ajustado automaticamente para '{}'.",
+                                    suggested
+                                ))
+                                .small()
+                                .color(theme::warn_color(ui.visuals().dark_mode)),
+                            );
+                        }
                     }
                 }
 
@@ -654,10 +707,14 @@ pub fn draw(ctx: &egui::Context, vm: &mut ViewModel, actions: &mut Vec<UiAction>
                 }
 
                 let options_ready = required_options.iter().all(|opt| {
-                    draft
+                    let filled = draft
                         .option_values
                         .get(&opt.name)
-                        .is_some_and(|v| !v.trim().is_empty())
+                        .is_some_and(|v| !v.trim().is_empty());
+                    filled
+                        || (draft.provider == "terabox"
+                            && opt.name == "cookie"
+                            && rdrive_core::looks_like_terabox_cookie(&draft.name))
                 });
                 ui.add_space(8.0);
                 if busy {
@@ -708,6 +765,41 @@ pub fn draw(ctx: &egui::Context, vm: &mut ViewModel, actions: &mut Vec<UiAction>
             open = false;
         }
         if submit {
+            if draft.provider == "terabox" {
+                let mut name = draft.name.trim().to_string();
+                let cookie_val = draft
+                    .option_values
+                    .get("cookie")
+                    .cloned()
+                    .unwrap_or_default();
+                if cookie_val.trim().is_empty()
+                    && rdrive_core::looks_like_terabox_cookie(&name)
+                {
+                    draft
+                        .option_values
+                        .insert("cookie".to_string(), name.clone());
+                    name = "terabox".to_string();
+                }
+                if name.is_empty()
+                    || !rdrive_core::is_valid_remote_name(&name)
+                    || rdrive_core::looks_like_terabox_cookie(&name)
+                {
+                    name = rdrive_core::sanitize_remote_name(&name, "terabox");
+                    if rdrive_core::looks_like_terabox_cookie(&name) {
+                        name = "terabox".to_string();
+                    }
+                }
+                draft.name = name;
+                if let Some(raw) = draft.option_values.get("cookie").cloned() {
+                    if !raw.trim().is_empty() {
+                        if let Ok(normalized) = rdrive_core::normalize_terabox_cookie(&raw) {
+                            draft
+                                .option_values
+                                .insert("cookie".to_string(), normalized.header);
+                        }
+                    }
+                }
+            }
             let selected_provider = providers.iter().find(|p| p.id == draft.provider);
             let mut options: Vec<(String, String)> = Vec::new();
             if let Some(p) = selected_provider {
