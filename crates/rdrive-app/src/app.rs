@@ -168,9 +168,7 @@ impl eframe::App for RdriveApp {
         while let Ok(event) = self.event_rx.try_recv() {
             self.vm.apply_event(event);
         }
-        if std::mem::take(&mut self.vm.wants_attention) {
-            self.show_window(ctx);
-        }
+        self.vm.wants_attention = false;
 
         // Switch the taskbar window icon and tray icon between the light and
         // dark variants together with the app theme.

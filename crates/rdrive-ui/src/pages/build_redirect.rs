@@ -3,7 +3,7 @@
 
 use super::modals::modal;
 use crate::theme;
-use crate::viewmodel::ViewModel;
+use crate::viewmodel::{BuildPromptDraft, ViewModel};
 use crate::widgets::{button, button_enabled, card, icon_button, BtnKind};
 use eframe::egui::{self, RichText};
 use egui_phosphor::regular as ph;
@@ -21,7 +21,9 @@ fn explanation(kind: ArtifactKind) -> &'static str {
         ArtifactKind::NodeModules => {
             "Instalar dependências direto na nuvem é muito lento: 'node_modules' tem \
              dezenas de milhares de arquivos pequenos. O Rdrive pode manter só o \
-             'node_modules' no seu SSD/HD (por link de pasta) enquanto o código continua na nuvem."
+             'node_modules' no seu SSD/HD (por link de pasta). ATENÇÃO: alguns drives montados \
+             (como o WinFsp) não aceitam links; se falhar, trabalhe numa cópia local \
+             do projeto usando a Sincronização do Rdrive."
         }
     }
 }
@@ -34,115 +36,145 @@ fn pick_folder(current: &str) -> Option<String> {
     dialog.pick_folder().map(|f| f.to_string_lossy().to_string())
 }
 
-/// Pop-up for the first queued detection.
+enum PromptOutcome {
+    None,
+    Apply,
+    Dismiss,
+    Never,
+}
+
+/// Contents of the pop-up (shared by the native window and the in-app fallback).
+fn prompt_contents(ui: &mut egui::Ui, draft: &mut BuildPromptDraft, extra: usize) -> PromptOutcome {
+    let dark = ui.visuals().dark_mode;
+    let kind = draft.prompt.kind;
+    let mut outcome = PromptOutcome::None;
+    ui.horizontal(|ui| {
+        ui.label(RichText::new(ph::WARNING).size(18.0).color(theme::warn_color(dark)));
+        ui.add(
+            egui::Label::new(
+                RichText::new(format!(
+                    "'{}' está rodando dentro de um drive montado.",
+                    draft.prompt.trigger
+                ))
+                .strong(),
+            )
+            .wrap(),
+        );
+    });
+    ui.add_space(4.0);
+    ui.add(egui::Label::new(explanation(kind)).wrap());
+    ui.add_space(8.0);
+    ui.label(RichText::new("Projeto").small().color(theme::muted_color(dark)));
+    ui.add(egui::Label::new(RichText::new(&draft.prompt.project_path).monospace()).wrap());
+    ui.add_space(6.0);
+    ui.label(
+        RichText::new(format!("Guardar {} em (disco local)", kind.dir_name()))
+            .small()
+            .color(theme::muted_color(dark)),
+    );
+    ui.horizontal(|ui| {
+        let w = (ui.available_width() - 40.0).max(120.0);
+        ui.add_sized([w, 24.0], egui::TextEdit::singleline(&mut draft.target_dir));
+        if icon_button(ui, ph::FOLDER_OPEN, "Escolher outra pasta...", BtnKind::Secondary).clicked()
+        {
+            if let Some(p) = pick_folder(&draft.target_dir) {
+                draft.target_dir = p;
+            }
+        }
+    });
+    ui.add_space(6.0);
+    if extra > 0 {
+        ui.label(
+            RichText::new(format!("Mais {extra} projeto(s) aguardando."))
+                .small()
+                .color(theme::muted_color(dark)),
+        );
+    }
+    ui.horizontal_wrapped(|ui| {
+        let ok = !draft.busy && !draft.target_dir.trim().is_empty();
+        let label = if draft.busy {
+            "Aplicando...".to_string()
+        } else {
+            format!("{}  Compilar no disco local", ph::HARD_DRIVE)
+        };
+        if button_enabled(ui, label, BtnKind::Primary, ok).clicked() {
+            outcome = PromptOutcome::Apply;
+        }
+        if button(ui, "Agora não", BtnKind::Secondary).clicked() {
+            outcome = PromptOutcome::Dismiss;
+        }
+        if button(ui, "Nunca para este projeto", BtnKind::Ghost).clicked() {
+            outcome = PromptOutcome::Never;
+        }
+    });
+    outcome
+}
+
+/// Pop-up for the first queued detection. Shown as its own always-on-top
+/// operating-system window, so it is visible even when Rdrive is in the tray.
 pub fn draw_prompt(ctx: &egui::Context, vm: &mut ViewModel, actions: &mut Vec<UiAction>) {
     if vm.build_prompts.is_empty() {
         return;
     }
-    let dark = ctx.style().visuals.dark_mode;
     let extra = vm.build_prompts.len() - 1;
-    let mut dismiss = false;
-    let mut never = false;
-    let mut apply: Option<(String, ArtifactKind, String)> = None;
-    let mut open_win = true;
+    let mut outcome = PromptOutcome::None;
+    let mut closed = false;
     {
         let draft = &mut vm.build_prompts[0];
-        let kind = draft.prompt.kind;
-        modal(
-            ctx,
-            "build-redirect",
-            "Compilação na nuvem detectada",
-            460.0,
-            Some(&mut open_win),
-            |ui| {
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new(ph::WARNING).size(18.0).color(theme::warn_color(dark)));
-                    ui.add(
-                        egui::Label::new(
-                            RichText::new(format!(
-                                "'{}' está rodando dentro de um drive montado.",
-                                draft.prompt.trigger
-                            ))
-                            .strong(),
-                        )
-                        .wrap(),
-                    );
-                });
-                ui.add_space(4.0);
-                ui.add(egui::Label::new(explanation(kind)).wrap());
-                ui.add_space(8.0);
-                ui.label(RichText::new("Projeto").small().color(theme::muted_color(dark)));
-                ui.add(egui::Label::new(RichText::new(&draft.prompt.project_path).monospace()).wrap());
-                ui.add_space(6.0);
-                ui.label(
-                    RichText::new(format!("Guardar {} em (disco local)", kind.dir_name()))
-                        .small()
-                        .color(theme::muted_color(dark)),
-                );
-                ui.horizontal(|ui| {
-                    let w = (ui.available_width() - 40.0).max(120.0);
-                    ui.add_sized([w, 24.0], egui::TextEdit::singleline(&mut draft.target_dir));
-                    if icon_button(ui, ph::FOLDER_OPEN, "Escolher outra pasta...", BtnKind::Secondary)
-                        .clicked()
-                    {
-                        if let Some(p) = pick_folder(&draft.target_dir) {
-                            draft.target_dir = p;
-                        }
-                    }
-                });
-                ui.add_space(6.0);
-                if extra > 0 {
-                    ui.label(
-                        RichText::new(format!("Mais {extra} projeto(s) aguardando."))
-                            .small()
-                            .color(theme::muted_color(dark)),
-                    );
+        let builder = egui::ViewportBuilder::default()
+            .with_title("Rdrive — Compilação na nuvem detectada")
+            .with_inner_size([500.0, 330.0])
+            .with_min_inner_size([420.0, 300.0])
+            .with_always_on_top()
+            .with_minimize_button(false)
+            .with_maximize_button(false);
+        ctx.show_viewport_immediate(
+            egui::ViewportId::from_hash_of("rdrive-build-redirect"),
+            builder,
+            |ctx, class| {
+                if class == egui::ViewportClass::Embedded {
+                    // Backend without multi-window support: in-app dialog.
+                    let mut open = true;
+                    modal(ctx, "build-redirect", "Compilação na nuvem detectada", 460.0, Some(&mut open), |ui| {
+                        outcome = prompt_contents(ui, draft, extra);
+                    });
+                    closed = !open;
+                } else {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        outcome = prompt_contents(ui, draft, extra);
+                    });
+                    closed = ctx.input(|i| i.viewport().close_requested());
                 }
-                ui.horizontal_wrapped(|ui| {
-                    let ok = !draft.busy && !draft.target_dir.trim().is_empty();
-                    let label = if draft.busy {
-                        "Aplicando...".to_string()
-                    } else {
-                        format!("{}  Compilar no disco local", ph::HARD_DRIVE)
-                    };
-                    if button_enabled(ui, label, BtnKind::Primary, ok).clicked() {
-                        draft.busy = true;
-                        apply = Some((
-                            draft.prompt.project_path.clone(),
-                            kind,
-                            draft.target_dir.trim().to_string(),
-                        ));
-                    }
-                    if button(ui, "Agora não", BtnKind::Secondary).clicked() {
-                        dismiss = true;
-                    }
-                    if button(ui, "Nunca para este projeto", BtnKind::Ghost).clicked() {
-                        never = true;
-                    }
-                });
             },
         );
     }
-    if !open_win {
-        dismiss = true;
+    if closed && matches!(outcome, PromptOutcome::None) {
+        outcome = PromptOutcome::Dismiss;
     }
-    if let Some((project_path, kind, target_dir)) = apply {
-        actions.push(UiAction::ApplyBuildRedirect {
-            project_path,
-            kind,
-            target_dir,
-        });
-    } else if never {
-        let d = vm.build_prompts.remove(0);
-        vm.settings
-            .build_redirect
-            .ignored
-            .push(project_key(&d.prompt.project_path, d.prompt.kind));
-        actions.push(UiAction::SaveSettings {
-            settings: vm.settings.clone(),
-        });
-    } else if dismiss {
-        vm.build_prompts.remove(0);
+    match outcome {
+        PromptOutcome::None => {}
+        PromptOutcome::Apply => {
+            let d = &mut vm.build_prompts[0];
+            d.busy = true;
+            actions.push(UiAction::ApplyBuildRedirect {
+                project_path: d.prompt.project_path.clone(),
+                kind: d.prompt.kind,
+                target_dir: d.target_dir.trim().to_string(),
+            });
+        }
+        PromptOutcome::Never => {
+            let d = vm.build_prompts.remove(0);
+            vm.settings
+                .build_redirect
+                .ignored
+                .push(project_key(&d.prompt.project_path, d.prompt.kind));
+            actions.push(UiAction::SaveSettings {
+                settings: vm.settings.clone(),
+            });
+        }
+        PromptOutcome::Dismiss => {
+            vm.build_prompts.remove(0);
+        }
     }
 }
 

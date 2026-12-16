@@ -199,8 +199,9 @@ fn apply_node(project: &Path, target_dir: &Path) -> Result<String, String> {
     }
     make_dir_link(&link, target_dir).map_err(|e| {
         format!(
-            "O drive da nuvem não aceitou criar um link ({e}). Alternativa: mantenha o projeto \
-             num disco local e use o Rdrive só para sincronizar."
+            "O drive montado não aceita links de pasta ({e}) — limitação comum do WinFsp. \
+             Alternativa: use a Sincronização do Rdrive para manter uma cópia local do \
+             projeto e rode o npm nela."
         )
     })?;
     Ok(format!(
