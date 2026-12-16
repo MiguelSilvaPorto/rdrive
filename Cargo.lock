@@ -3642,6 +3642,7 @@ dependencies = [
  "global-hotkey",
  "image",
  "muda",
+ "rdrive-buildguard",
  "rdrive-cache",
  "rdrive-config",
  "rdrive-core",
@@ -3649,6 +3650,7 @@ dependencies = [
  "rdrive-mount",
  "rdrive-platform",
  "rdrive-rclone",
+ "rdrive-speedtest",
  "rdrive-sync",
  "rdrive-terabox",
  "rdrive-transfers",
@@ -3658,6 +3660,16 @@ dependencies = [
  "tracing-subscriber",
  "tray-icon",
  "winresource",
+]
+
+[[package]]
+name = "rdrive-buildguard"
+version = "0.2.0"
+dependencies = [
+ "dirs 5.0.1",
+ "rdrive-core",
+ "sysinfo",
+ "tokio",
 ]
 
 [[package]]
@@ -3755,6 +3767,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "rdrive-speedtest"
+version = "0.2.0"
+dependencies = [
+ "chrono",
+ "rdrive-core",
+ "rdrive-rclone",
+ "rdrive-terabox",
+ "sha2",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
 name = "rdrive-sync"
 version = "0.2.0"
 dependencies = [
@@ -3806,6 +3831,7 @@ dependencies = [
  "regex",
  "serde",
  "serde_json",
+ "sha2",
  "sysinfo",
  "tokio",
  "uuid",

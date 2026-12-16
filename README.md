@@ -89,3 +89,4 @@ cargo build -p rdrive-app --release  # release
 - [`docs/OAUTH_BRANDING.md`](docs/OAUTH_BRANDING.md) — credenciais próprias por provedor e como mostrar o nome/ícone do Rdrive no login OAuth.
 - [`docs/TERABOX.md`](docs/TERABOX.md) — integração TeraBox via rclone com backend `terabox` + extensão de cookie.
 - [`docs/SYNC.md`](docs/SYNC.md) — sincronização automática de pastas crash-safe, verificação SHA-256 e versionamento estilo Git.
+- [`docs/SPEEDTEST_LIMITS.md`](docs/SPEEDTEST_LIMITS.md) — teste de velocidade upload/download e catálogo de limites por nuvem (TeraBox 2 GiB + divisão automática).

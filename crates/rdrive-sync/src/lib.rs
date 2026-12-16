@@ -903,6 +903,22 @@ impl SyncManager {
             return Ok("Sem alterações para sincronizar.".to_string());
         }
 
+        if let Some(provider) = rdrive_rclone::remote_provider(&pair.remote).await {
+            let limit = rdrive_core::cloud_limit(&provider);
+            if let Some(max_bytes) = limit.max_file_bytes {
+                for (rel, entry) in &changes {
+                    if entry.size > max_bytes {
+                        return Err(format!(
+                            "O ficheiro '{rel}' ({} ) excede o limite seguro de {} do {}. Usa a página Transferências para dividir automaticamente em partes.",
+                            rdrive_core::format_bytes(entry.size),
+                            limit.max_file_label,
+                            limit.label
+                        ));
+                    }
+                }
+            }
+        }
+
         let bytes_total: u64 = changes.iter().map(|(_, e)| e.size).sum();
         let total_ops = changes.len() + deletions.len();
         self.update_status(rt, |s| {

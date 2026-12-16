@@ -1,0 +1,10 @@
+[package]
+name = "rdrive-buildguard"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+rdrive-core.workspace = true
+tokio.workspace = true
+sysinfo.workspace = true
+dirs.workspace = true

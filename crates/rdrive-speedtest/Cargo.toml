@@ -1,0 +1,15 @@
+[package]
+name = "rdrive-speedtest"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+rdrive-core.workspace = true
+rdrive-rclone.workspace = true
+tokio.workspace = true
+chrono.workspace = true
+uuid.workspace = true
+sha2.workspace = true
+
+[dev-dependencies]
+rdrive-terabox.workspace = true

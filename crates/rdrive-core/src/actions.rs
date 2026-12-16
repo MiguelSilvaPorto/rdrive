@@ -1,4 +1,4 @@
-use crate::models::{AppSettings, CloudCategory, MountSettings, SyncPair};
+use crate::models::{AppSettings, CloudCategory, MountSettings, SpeedTestOptions, SyncPair};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -149,6 +149,10 @@ pub enum UiAction {
         snapshot_id: String,
     },
     RefreshSync,
+    RunSpeedTest {
+        remote: String,
+        options: SpeedTestOptions,
+    },
     SaveSettings {
         settings: AppSettings,
     },
@@ -164,6 +168,17 @@ pub enum UiAction {
     },
     OpenUrl {
         url: String,
+    },
+    /// Redirect a project's build artifacts (target/node_modules) to a local disk.
+    ApplyBuildRedirect {
+        project_path: String,
+        kind: crate::build_redirect::ArtifactKind,
+        target_dir: String,
+    },
+    /// Undo a redirection made by Rdrive.
+    RemoveBuildRedirect {
+        project_path: String,
+        kind: crate::build_redirect::ArtifactKind,
     },
     Quit,
 }

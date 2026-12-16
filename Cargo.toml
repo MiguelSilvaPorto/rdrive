@@ -20,6 +20,8 @@ rdrive-mount = { path = "crates/rdrive-mount" }
 rdrive-transfers = { path = "crates/rdrive-transfers" }
 rdrive-explorer = { path = "crates/rdrive-explorer" }
 rdrive-sync = { path = "crates/rdrive-sync" }
+rdrive-speedtest = { path = "crates/rdrive-speedtest" }
+rdrive-buildguard = { path = "crates/rdrive-buildguard" }
 rdrive-platform = { path = "crates/rdrive-platform" }
 rdrive-terabox = { path = "crates/rdrive-terabox" }
 rdrive-ui = { path = "crates/rdrive-ui" }

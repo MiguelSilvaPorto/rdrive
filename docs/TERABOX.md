@@ -75,7 +75,10 @@ sessão). Quando expirar, as operações falham com erro de autenticação:
 ## Limitações e notas
 
 - Integração não oficial (API web do TeraBox); pode mudar sem aviso.
-- Ficheiros até 4 GiB em contas gratuitas (128 GiB em premium).
+- **Limite seguro de 2 GiB por ficheiro** (catálogo do Rdrive): o cliente Rust
+  recusa ficheiros maiores para evitar bloqueios da conta; nas transferências
+  o Rdrive divide automaticamente ficheiros maiores em partes + manifesto
+  `.rdrive-manifest.json` (com SHA-256 e tamanhos) para respeitar o limite.
 - Uploads não suportam streaming: usar cache VFS `writes` ou `full` na montagem.
 - Nomes de ficheiros sem emoji; o TeraBox não distingue maiúsculas/minúsculas.
 - Velocidades dependem do plano TeraBox.

@@ -61,6 +61,9 @@ pub fn draw(ui: &mut egui::Ui, vm: &mut ViewModel, actions: &mut Vec<UiAction>) 
             });
 
             ui.add_space(10.0);
+            super::build_redirect::draw_settings_card(ui, vm, actions);
+
+            ui.add_space(10.0);
             card(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.label(RichText::new("Sistema").strong().size(15.0));

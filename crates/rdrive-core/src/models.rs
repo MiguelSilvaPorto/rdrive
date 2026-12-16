@@ -168,6 +168,7 @@ pub struct AppSettings {
     pub tray_speed: bool,
     pub autostart: bool,
     pub mount_settings: HashMap<String, MountSettings>,
+    pub build_redirect: crate::build_redirect::BuildRedirectSettings,
 }
 
 impl Default for AppSettings {
@@ -178,6 +179,7 @@ impl Default for AppSettings {
             tray_speed: false,
             autostart: false,
             mount_settings: HashMap::new(),
+            build_redirect: Default::default(),
         }
     }
 }
@@ -326,7 +328,67 @@ pub struct TransferJob {
     pub speed: String,
     pub eta: String,
     pub error: Option<String>,
+    #[serde(default)]
+    pub note: Option<String>,
     pub created_at: String,
+}
+
+// ---------------------------------------------------------------------------
+// Cloud speed test
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+pub struct SpeedTestOptions {
+    /// Size of the single-file test, in MiB.
+    pub single_mb: u32,
+    /// Number of parallel test files.
+    pub parallel_files: u32,
+    /// Size of each parallel test file, in MiB.
+    pub parallel_file_mb: u32,
+    /// Parallel transfers/checkers used in the multi-file test.
+    pub transfers: u32,
+}
+
+impl Default for SpeedTestOptions {
+    fn default() -> Self {
+        Self {
+            single_mb: 8,
+            parallel_files: 4,
+            parallel_file_mb: 2,
+            transfers: 4,
+        }
+    }
+}
+
+impl SpeedTestOptions {
+    pub fn clamped(mut self) -> Self {
+        self.single_mb = self.single_mb.clamp(1, 512);
+        self.parallel_files = self.parallel_files.clamp(1, 16);
+        self.parallel_file_mb = self.parallel_file_mb.clamp(1, 128);
+        self.transfers = self.transfers.clamp(1, 16);
+        self
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct SpeedTestReport {
+    pub remote: String,
+    pub tested_at: String,
+    pub single_upload_mb_s: f64,
+    pub single_download_mb_s: f64,
+    pub parallel_upload_mb_s: f64,
+    pub parallel_download_mb_s: f64,
+    pub single_upload_secs: f64,
+    pub single_download_secs: f64,
+    pub parallel_upload_secs: f64,
+    pub parallel_download_secs: f64,
+    pub upload_bytes: u64,
+    pub download_bytes: u64,
+    pub parallel_files: u32,
+    pub parallel_file_mb: u32,
+    pub transfers: u32,
+    pub integrity_ok: bool,
+    pub cleanup_ok: bool,
 }
 
 // ---------------------------------------------------------------------------

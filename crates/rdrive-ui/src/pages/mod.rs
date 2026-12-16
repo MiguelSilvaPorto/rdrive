@@ -1,3 +1,4 @@
+pub mod build_redirect;
 pub mod cache;
 pub mod clouds;
 pub mod explorer;

@@ -12,6 +12,7 @@ Notable user-facing changes to **Rdrive** are documented here. The format is bas
 
 ### Added
 
+- **Teste de ligação/velocidade e catálogo de limites por nuvem**: novo crate `rdrive-speedtest` (upload/download reais de ficheiro único e múltiplos em paralelo, verificação SHA-256, limpeza automática, disponível antes/depois de montar), modal **Velocidade** nos cartões das nuvens, modal **Catálogo de limites**, limite seguro TeraBox de 2 GiB imposto no cliente Rust, e divisão automática de ficheiros acima do limite nas Transferências em partes + manifesto SHA-256 (`docs/SPEEDTEST_LIMITS.md`).
 - **Sincronização automática de pastas crash-safe e versionada**: novo crate `rdrive-sync` com watcher recursivo, uploads em staging com verificação SHA-256, armazenamento de objetos endereçados por conteúdo (deduplicação estilo Git), snapshots/versões restauráveis (local + nuvem), jornal persistente para retomar após corte de energia, limpeza/retry de ficheiros corrompidos, verificação completa sob pedido e página **Sincronização** na UI (ver `docs/SYNC.md`).
 - **Reescrita 100% Rust (workspace de crates)**: removida a dependência de Tauri/React/TypeScript/Vite/Node; interface nativa em `eframe`/`egui` no crate `rdrive-ui` e binário `rdrive-app`.
 - **Arquitetura modular**: crates `rdrive-core`, `rdrive-config`, `rdrive-cache`, `rdrive-rclone`, `rdrive-mount`, `rdrive-transfers`, `rdrive-explorer`, `rdrive-platform`, `rdrive-ui`, `rdrive-app` e `rdrive-dev`.

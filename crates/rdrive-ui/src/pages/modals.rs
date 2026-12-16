@@ -64,6 +64,7 @@ fn provider_portal_hint(id: &str) -> &'static str {
 
 pub fn draw(ctx: &egui::Context, vm: &mut ViewModel, actions: &mut Vec<UiAction>) {
     let dark = ctx.style().visuals.dark_mode;
+    super::build_redirect::draw_prompt(ctx, vm, actions);
 
     // ------------------------------------------------------------------
     // Onboarding
@@ -1031,6 +1032,228 @@ pub fn draw(ctx: &egui::Context, vm: &mut ViewModel, actions: &mut Vec<UiAction>
     }
 
     // ------------------------------------------------------------------
+    // Speed test modal
+    // ------------------------------------------------------------------
+    if let Some(draft) = vm.speed_test_modal.as_mut() {
+        let remote_type = vm
+            .remotes
+            .iter()
+            .find(|r| r.name == draft.remote)
+            .map(|r| r.r#type.clone())
+            .unwrap_or_default();
+        let limit = rdrive_core::cloud_limit(&remote_type);
+        let mut open = true;
+        let mut open_win = true;
+        modal(
+            ctx,
+            "speed-test",
+            "Teste de ligação e velocidade",
+            500.0,
+            Some(&mut open_win),
+            |ui| {
+                ui.label(format!(
+                    "Nuvem: {} ({})  ·  limite por ficheiro: {}",
+                    draft.remote, limit.label, limit.max_file_label
+                ));
+                ui.label(
+                    RichText::new(
+                        "Faz upload/download reais (ficheiro único e vários ficheiros em paralelo), verifica a integridade por SHA-256 e limpa a pasta temporária .rdrive-speedtest no fim. Funciona antes ou depois de montar o disco.",
+                    )
+                    .small()
+                    .color(theme::muted_color(ui.visuals().dark_mode)),
+                );
+                ui.add_space(4.0);
+                egui::Grid::new("speed-test-grid")
+                    .num_columns(2)
+                    .spacing([8.0, 5.0])
+                    .show(ui, |ui| {
+                        ui.label("Ficheiro único (MiB):");
+                        ui.add_enabled(
+                            !draft.loading,
+                            egui::TextEdit::singleline(&mut draft.single_mb).desired_width(80.0),
+                        );
+                        ui.end_row();
+                        ui.label("Ficheiros em paralelo:");
+                        ui.add_enabled(
+                            !draft.loading,
+                            egui::TextEdit::singleline(&mut draft.parallel_files)
+                                .desired_width(80.0),
+                        );
+                        ui.end_row();
+                        ui.label("Tamanho de cada paralelo (MiB):");
+                        ui.add_enabled(
+                            !draft.loading,
+                            egui::TextEdit::singleline(&mut draft.parallel_file_mb)
+                                .desired_width(80.0),
+                        );
+                        ui.end_row();
+                        ui.label("Transferências simultâneas:");
+                        ui.add_enabled(
+                            !draft.loading,
+                            egui::TextEdit::singleline(&mut draft.transfers).desired_width(80.0),
+                        );
+                        ui.end_row();
+                    });
+                ui.add_space(4.0);
+                if draft.loading {
+                    ui.horizontal(|ui| {
+                        ui.spinner();
+                        ui.label("A medir velocidade real de upload/download...");
+                    });
+                }
+                if let Some(err) = &draft.error {
+                    ui.label(
+                        RichText::new(format!("{}  {err}", ph::WARNING))
+                            .small()
+                            .color(theme::danger_color(ui.visuals().dark_mode)),
+                    );
+                }
+                if let Some(report) = &draft.result {
+                    ui.add_space(6.0);
+                    ui.separator();
+                    ui.label(RichText::new("Resultados").strong());
+                    let speed = |v: f64| {
+                        if v >= 1.0 {
+                            format!("{v:.2} MB/s")
+                        } else {
+                            format!("{:.0} KB/s", v * 1024.0)
+                        }
+                    };
+                    ui.label(format!(
+                        "{}  Upload único: {} ({:.2}s)",
+                        ph::CLOUD_ARROW_UP,
+                        speed(report.single_upload_mb_s),
+                        report.single_upload_secs
+                    ));
+                    ui.label(format!(
+                        "{}  Download único: {} ({:.2}s)",
+                        ph::CLOUD_ARROW_DOWN,
+                        speed(report.single_download_mb_s),
+                        report.single_download_secs
+                    ));
+                    ui.label(format!(
+                        "{}  Upload paralelo ({} x {} MiB, {} transf.): {} ({:.2}s)",
+                        ph::CLOUD_ARROW_UP,
+                        report.parallel_files,
+                        report.parallel_file_mb,
+                        report.transfers,
+                        speed(report.parallel_upload_mb_s),
+                        report.parallel_upload_secs
+                    ));
+                    ui.label(format!(
+                        "{}  Download paralelo ({} x {} MiB, {} transf.): {} ({:.2}s)",
+                        ph::CLOUD_ARROW_DOWN,
+                        report.parallel_files,
+                        report.parallel_file_mb,
+                        report.transfers,
+                        speed(report.parallel_download_mb_s),
+                        report.parallel_download_secs
+                    ));
+                    ui.label(
+                        RichText::new(format!(
+                            "{} Integridade SHA-256 verificada: {}  ·  Limpeza: {}",
+                            ph::CHECK_CIRCLE,
+                            if report.integrity_ok { "sim" } else { "não" },
+                            if report.cleanup_ok { "ok" } else { "atenção" }
+                        ))
+                        .small()
+                        .color(theme::muted_color(ui.visuals().dark_mode)),
+                    );
+                }
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    if button_enabled(
+                        ui,
+                        if draft.result.is_some() {
+                            format!("{}  Repetir teste", ph::PLAY)
+                        } else {
+                            format!("{}  Iniciar teste", ph::PLAY)
+                        },
+                        BtnKind::Primary,
+                        !draft.loading,
+                    )
+                    .clicked()
+                    {
+                        let options = draft.options();
+                        draft.loading = true;
+                        draft.error = None;
+                        draft.result = None;
+                        actions.push(UiAction::RunSpeedTest {
+                            remote: draft.remote.clone(),
+                            options,
+                        });
+                    }
+                    if button(ui, "Fechar", BtnKind::Secondary).clicked() && !draft.loading {
+                        open = false;
+                    }
+                });
+            },
+        );
+        if !open_win && !draft.loading {
+            open = false;
+        }
+        if !open {
+            vm.speed_test_modal = None;
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Cloud limits catalog modal
+    // ------------------------------------------------------------------
+    if vm.cloud_limits_open {
+        let mut open = true;
+        let mut open_win = true;
+        modal(
+            ctx,
+            "cloud-limits",
+            "Catálogo de limites por ficheiro",
+            520.0,
+            Some(&mut open_win),
+            |ui| {
+                ui.label(
+                    RichText::new(
+                        "Limites seguros usados pelo Rdrive para respeitar cada nuvem. Ficheiros maiores são divididos automaticamente em partes + manifesto nas transferências; a sincronização avisa e não tenta exceder o limite.",
+                    )
+                    .small()
+                    .color(theme::muted_color(ui.visuals().dark_mode)),
+                );
+                ui.add_space(4.0);
+                egui::ScrollArea::vertical()
+                    .id_salt("cloud-limits-scroll")
+                    .max_height(360.0)
+                    .show(ui, |ui| {
+                        for info in rdrive_core::cloud_limits_catalog() {
+                            ui.horizontal_wrapped(|ui| {
+                                ui.label(RichText::new(&info.label).strong());
+                                ui.label(
+                                    RichText::new(format!("— {}", info.max_file_label))
+                                        .color(theme::accent())
+                                        .strong(),
+                                );
+                            });
+                            ui.label(
+                                RichText::new(info.notes)
+                                    .small()
+                                    .color(theme::muted_color(ui.visuals().dark_mode)),
+                            );
+                            ui.add_space(6.0);
+                        }
+                    });
+                ui.add_space(4.0);
+                if button(ui, "Fechar", BtnKind::Secondary).clicked() {
+                    open = false;
+                }
+            },
+        );
+        if !open_win {
+            open = false;
+        }
+        if !open {
+            vm.cloud_limits_open = false;
+        }
+    }
+
+    // ------------------------------------------------------------------
     // Confirm delete sync pair
     // ------------------------------------------------------------------
     if let Some(pair_id) = vm.confirm_delete_sync.clone() {
@@ -1699,7 +1922,7 @@ fn modal_close_button_clicked(ui: &mut egui::Ui, id: egui::Id) -> bool {
     response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
 }
 
-fn modal(
+pub(crate) fn modal(
     ctx: &egui::Context,
     id: &str,
     title: impl Into<String>,

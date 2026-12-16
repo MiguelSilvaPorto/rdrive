@@ -302,6 +302,26 @@ pub fn spawn_backend(
         });
     }
 
+    // Detect builds running inside a cloud mount and offer to keep target/
+    // and node_modules/ on a local disk.
+    {
+        let roots_mounts = Arc::clone(&mounts);
+        let cfg = Arc::clone(&backend.config);
+        rdrive_buildguard::spawn_watcher(
+            runtime,
+            tx.clone(),
+            move || {
+                roots_mounts
+                    .active_mounts()
+                    .iter()
+                    .map(|m| m.mount_point.to_string_lossy().to_string())
+                    .collect()
+            },
+            move || cfg.snapshot().build_redirect,
+            rdrive_platform::notify,
+        );
+    }
+
     // Initial refresh + periodic self-healing of `keep_mounted` remotes.
     let start_backend = Arc::clone(&backend);
     runtime.spawn(async move {
@@ -872,6 +892,12 @@ async fn handle_action(backend: Arc<Backend>, action: UiAction) {
             }
         }
         UiAction::RefreshSync => backend.sync.publish(),
+        UiAction::RunSpeedTest { remote, options } => {
+            let result = rdrive_speedtest::run_speed_test(&remote, options).await;
+            let _ = backend
+                .tx
+                .send(BackendEvent::SpeedTest { remote, result });
+        }
         UiAction::SaveSettings { settings } => {
             let saved: AppSettings = backend.config.replace(settings);
             let _ = saved;
@@ -896,6 +922,42 @@ async fn handle_action(backend: Arc<Backend>, action: UiAction) {
             if let Err(e) = rdrive_platform::open_path(&url) {
                 backend.send_error(e);
             }
+        }
+        UiAction::ApplyBuildRedirect {
+            project_path,
+            kind,
+            target_dir,
+        } => {
+            let (p, t) = (project_path.clone(), target_dir.clone());
+            let result = tokio::task::spawn_blocking(move || {
+                rdrive_buildguard::apply_redirect(
+                    std::path::Path::new(&p),
+                    kind,
+                    std::path::Path::new(&t),
+                )
+            })
+            .await
+            .unwrap_or_else(|e| Err(e.to_string()));
+            let _ = backend.tx.send(BackendEvent::BuildRedirectDone {
+                project_path,
+                kind,
+                target_dir: Some(target_dir),
+                result,
+            });
+        }
+        UiAction::RemoveBuildRedirect { project_path, kind } => {
+            let p = project_path.clone();
+            let result = tokio::task::spawn_blocking(move || {
+                rdrive_buildguard::remove_redirect(std::path::Path::new(&p), kind)
+            })
+            .await
+            .unwrap_or_else(|e| Err(e.to_string()));
+            let _ = backend.tx.send(BackendEvent::BuildRedirectDone {
+                project_path,
+                kind,
+                target_dir: None,
+                result,
+            });
         }
         UiAction::Quit => {}
     }

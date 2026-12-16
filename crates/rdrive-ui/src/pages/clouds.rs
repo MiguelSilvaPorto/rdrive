@@ -1,5 +1,5 @@
 use crate::theme;
-use crate::viewmodel::{AboutModal, CookieDraft, MountDraft, ViewModel};
+use crate::viewmodel::{AboutModal, CookieDraft, MountDraft, SpeedTestDraft, ViewModel};
 use crate::widgets::{
     button, button_enabled, card, kind_display_name, provider_icon, provider_label, BtnKind,
 };
@@ -35,6 +35,15 @@ pub fn draw(ui: &mut egui::Ui, vm: &mut ViewModel, actions: &mut Vec<UiAction>) 
             {
                 vm.page = crate::viewmodel::Page::Cache;
                 actions.push(UiAction::ScanVfsCache);
+            }
+            if button(
+                ui,
+                format!("{}  Catálogo de limites", ph::INFO),
+                BtnKind::Secondary,
+            )
+            .clicked()
+            {
+                vm.cloud_limits_open = true;
             }
         });
     });
@@ -375,6 +384,20 @@ fn draw_remote_card(
             }
         }
 
+        let limit = rdrive_core::cloud_limit(&remote.r#type);
+        ui.add_space(4.0);
+        ui.label(
+            RichText::new(format!(
+                "{}  Limite por ficheiro: {} ({})",
+                ph::INFO,
+                limit.max_file_label,
+                limit.label
+            ))
+            .small()
+            .color(theme::muted_color(dark)),
+        )
+        .on_hover_text(limit.notes.clone());
+
         ui.add_space(10.0);
         let saved_settings: MountSettings = vm
             .settings
@@ -488,6 +511,16 @@ fn draw_remote_card(
                 let analyze = vm.begin_storage_view(&remote.name);
                 actions.push(analyze);
                 actions.push(UiAction::ScanVfsCache);
+            }
+            if button_enabled(
+                ui,
+                format!("{}  Velocidade", ph::LIGHTNING),
+                BtnKind::Ghost,
+                usable,
+            )
+            .clicked()
+            {
+                vm.speed_test_modal = Some(SpeedTestDraft::new(remote.name.clone()));
             }
             if button(
                 ui,

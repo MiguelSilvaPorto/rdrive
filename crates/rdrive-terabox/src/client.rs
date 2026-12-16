@@ -1330,12 +1330,17 @@ impl TeraBoxClient {
         overwrite: bool,
     ) -> TBResult<()> {
         let path = Self::tb_path(path);
-        let is_premium = self.ensure_premium().await;
-        if (!is_premium && size > 4 * 1024 * 1024 * 1024)
-            || (is_premium && size > 128 * 1024 * 1024 * 1024)
-        {
-            return Err(TeraBoxError::from_code(58));
+        // Rdrive's conservative TeraBox catalog limit: never upload a single
+        // file above 2 GiB to avoid account restrictions on the unofficial
+        // web API. Oversized files are split automatically by transfers.
+        const SAFE_MAX_FILE_SIZE: i64 = 2 * 1024 * 1024 * 1024;
+        if size > SAFE_MAX_FILE_SIZE {
+            return Err(TeraBoxError::new(
+                58,
+                "Limite seguro do TeraBox de 2 GiB por ficheiro excedido; usa a Transferência para dividir automaticamente em partes.",
+            ));
         }
+        let is_premium = self.ensure_premium().await;
         if size <= 0 {
             return Err(TeraBoxError::new(0, "Não é possível enviar ficheiros vazios."));
         }

@@ -1,7 +1,8 @@
 use rdrive_core::{
-    AppSettings, BackendEvent, CacheProvenance, CacheSnapshot, CloudCategory, CloudEntry,
-    CloudProvider, FilePreview, MountSettings, RemoteAbout, RemoteDrive, StorageUsageItem,
-    SyncPairView, SystemStatus, ToastKind, TransferJob, UiAction,
+    AppSettings, BackendEvent, BuildRedirectPrompt, RedirectRecord, CacheProvenance, CacheSnapshot, CloudCategory, CloudEntry,
+    CloudProvider, FilePreview, MountSettings, RemoteAbout, RemoteDrive, SpeedTestOptions,
+    SpeedTestReport, StorageUsageItem, SyncPairView, SystemStatus, ToastKind, TransferJob,
+    UiAction,
 };
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
@@ -133,6 +134,56 @@ pub struct CookieDraft {
     pub cookie: String,
 }
 
+pub struct SpeedTestDraft {
+    pub remote: String,
+    pub single_mb: String,
+    pub parallel_files: String,
+    pub parallel_file_mb: String,
+    pub transfers: String,
+    pub loading: bool,
+    pub result: Option<SpeedTestReport>,
+    pub error: Option<String>,
+}
+
+impl SpeedTestDraft {
+    pub fn new(remote: String) -> Self {
+        let o = SpeedTestOptions::default();
+        Self {
+            remote,
+            single_mb: o.single_mb.to_string(),
+            parallel_files: o.parallel_files.to_string(),
+            parallel_file_mb: o.parallel_file_mb.to_string(),
+            transfers: o.transfers.to_string(),
+            loading: false,
+            result: None,
+            error: None,
+        }
+    }
+
+    pub fn options(&self) -> SpeedTestOptions {
+        let defaults = SpeedTestOptions::default();
+        SpeedTestOptions {
+            single_mb: self
+                .single_mb
+                .trim()
+                .parse()
+                .unwrap_or(defaults.single_mb),
+            parallel_files: self
+                .parallel_files
+                .trim()
+                .parse()
+                .unwrap_or(defaults.parallel_files),
+            parallel_file_mb: self
+                .parallel_file_mb
+                .trim()
+                .parse()
+                .unwrap_or(defaults.parallel_file_mb),
+            transfers: self.transfers.trim().parse().unwrap_or(defaults.transfers),
+        }
+        .clamped()
+    }
+}
+
 pub struct MoveDraft {
     pub source: String,
     pub destination: String,
@@ -218,8 +269,21 @@ impl Default for SyncForm {
     }
 }
 
+/// A "build detected in the cloud" pop-up waiting for the user's decision.
+#[derive(Debug, Clone)]
+pub struct BuildPromptDraft {
+    pub prompt: BuildRedirectPrompt,
+    /// Editable local destination for the artifacts.
+    pub target_dir: String,
+    pub busy: bool,
+}
+
 pub struct ViewModel {
     pub page: Page,
+    /// Queue of build-redirect pop-ups (the first one is shown).
+    pub build_prompts: Vec<BuildPromptDraft>,
+    /// Set when a backend event needs the window brought to front.
+    pub wants_attention: bool,
     pub settings: AppSettings,
     pub system: SystemStatus,
     pub remotes: Vec<RemoteDrive>,
@@ -234,6 +298,8 @@ pub struct ViewModel {
     pub mount_modal: Option<MountDraft>,
     pub new_cloud: Option<NewCloudDraft>,
     pub terabox_cookie_modal: Option<CookieDraft>,
+    pub speed_test_modal: Option<SpeedTestDraft>,
+    pub cloud_limits_open: bool,
     pub new_folder_name: Option<String>,
     pub move_modal: Option<MoveDraft>,
     pub preview_modal: Option<PreviewDraft>,
@@ -265,6 +331,8 @@ impl ViewModel {
     pub fn new(settings: AppSettings) -> Self {
         Self {
             page: Page::default(),
+            build_prompts: Vec::new(),
+            wants_attention: false,
             settings,
             system: SystemStatus::default(),
             remotes: Vec::new(),
@@ -278,6 +346,8 @@ impl ViewModel {
             mount_modal: None,
             new_cloud: None,
             terabox_cookie_modal: None,
+            speed_test_modal: None,
+            cloud_limits_open: false,
             new_folder_name: None,
             move_modal: None,
             preview_modal: None,
@@ -590,6 +660,71 @@ impl ViewModel {
             BackendEvent::TrayStatus(_) => {}
             BackendEvent::SyncPairs(list) => {
                 self.sync_pairs = list;
+            }
+            BackendEvent::BuildRedirectPrompt(prompt) => {
+                let dup = self.build_prompts.iter().any(|d| {
+                    d.prompt.project_path == prompt.project_path && d.prompt.kind == prompt.kind
+                });
+                if !dup {
+                    self.build_prompts.push(BuildPromptDraft {
+                        target_dir: prompt.suggested_dir.clone(),
+                        prompt,
+                        busy: false,
+                    });
+                    self.wants_attention = true;
+                }
+            }
+            BackendEvent::BuildRedirectDone {
+                project_path,
+                kind,
+                target_dir,
+                result,
+            } => {
+                let same = |p: &str, k| p == project_path && k == kind;
+                match result {
+                    Ok(message) => {
+                        self.toast(ToastKind::Success, message);
+                        let redirects = &mut self.settings.build_redirect.redirects;
+                        redirects.retain(|r| !same(&r.project_path, r.kind));
+                        if let Some(dir) = target_dir {
+                            redirects.push(RedirectRecord {
+                                project_path: project_path.clone(),
+                                kind,
+                                target_dir: dir,
+                            });
+                        }
+                        self.build_prompts
+                            .retain(|d| !same(&d.prompt.project_path, d.prompt.kind));
+                        self.pending_actions.push(UiAction::SaveSettings {
+                            settings: self.settings.clone(),
+                        });
+                    }
+                    Err(e) => {
+                        self.toast(ToastKind::Error, e);
+                        for d in self.build_prompts.iter_mut() {
+                            if same(&d.prompt.project_path, d.prompt.kind) {
+                                d.busy = false;
+                            }
+                        }
+                    }
+                }
+            }
+            BackendEvent::SpeedTest { remote, result } => {
+                if let Some(modal) = self.speed_test_modal.as_mut() {
+                    if modal.remote == remote {
+                        modal.loading = false;
+                        match result {
+                            Ok(report) => {
+                                modal.result = Some(report);
+                                modal.error = None;
+                            }
+                            Err(e) => {
+                                modal.error = Some(e);
+                                modal.result = None;
+                            }
+                        }
+                    }
+                }
             }
         }
     }

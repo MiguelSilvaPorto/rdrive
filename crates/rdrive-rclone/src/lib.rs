@@ -712,6 +712,17 @@ pub struct TeraboxRemoteConfig {
     pub user_agent: String,
 }
 
+/// Returns the rclone backend type of a configured remote (e.g. "terabox",
+/// "onedrive", "drive"), or None when the remote/config is unavailable.
+pub async fn remote_provider(remote: &str) -> Option<String> {
+    let remote = remote.trim().trim_end_matches(':');
+    let dump = config_dump().await;
+    dump.get(remote)
+        .and_then(|entry| entry.get("type"))
+        .and_then(|v| v.as_str())
+        .map(|s| s.to_string())
+}
+
 /// Reads all TeraBox remote configurations from the real rclone.conf.
 pub async fn terabox_remotes() -> Vec<TeraboxRemoteConfig> {
     let dump = config_dump().await;

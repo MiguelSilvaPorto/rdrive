@@ -134,6 +134,22 @@ pub fn draw(ui: &mut egui::Ui, vm: &mut ViewModel, actions: &mut Vec<UiAction>) 
                 vm.transfer_form.direction = "download".to_string();
             }
         });
+        let provider = remotes
+            .iter()
+            .find(|r| r.name == vm.transfer_form.remote)
+            .map(|r| r.r#type.clone())
+            .unwrap_or_default();
+        let limit = rdrive_core::cloud_limit(&provider);
+        ui.label(
+            RichText::new(format!(
+                "{}  Limite por ficheiro em {}: {}. Ficheiros maiores são divididos automaticamente em partes + manifesto (respeitando o limite, sem tentar burlar a nuvem).",
+                ph::INFO,
+                limit.label,
+                limit.max_file_label
+            ))
+            .small()
+            .color(theme::muted_color(dark)),
+        );
         ui.add_space(4.0);
         ui.horizontal_wrapped(|ui| {
             ui.label(
@@ -341,6 +357,13 @@ pub fn draw(ui: &mut egui::Ui, vm: &mut ViewModel, actions: &mut Vec<UiAction>) 
                             .small()
                             .color(theme::muted_color(dark)),
                     );
+                    if let Some(note) = &job.note {
+                        ui.label(
+                            RichText::new(note)
+                                .small()
+                                .color(theme::warn_color(dark)),
+                        );
+                    }
                     ui.add_space(6.0);
                     ui.add(
                         egui::ProgressBar::new((job.progress_pct / 100.0).clamp(0.0, 1.0))

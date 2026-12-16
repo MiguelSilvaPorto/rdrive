@@ -1,7 +1,7 @@
 use crate::cache_dto::{CacheProvenance, CacheSnapshot};
 use crate::models::{
-    CloudEntry, CloudProvider, FilePreview, RemoteAbout, RemoteDrive, StorageUsageItem,
-    SyncPairView, SystemStatus, TransferJob,
+    CloudEntry, CloudProvider, FilePreview, RemoteAbout, RemoteDrive, SpeedTestReport,
+    StorageUsageItem, SyncPairView, SystemStatus, TransferJob,
 };
 use serde::{Deserialize, Serialize};
 
@@ -68,6 +68,19 @@ pub enum BackendEvent {
     },
     TrayStatus(String),
     SyncPairs(Vec<SyncPairView>),
+    /// A build was detected inside a cloud mount: ask the user what to do.
+    BuildRedirectPrompt(crate::build_redirect::BuildRedirectPrompt),
+    /// Result of apply/remove. `target_dir: Some` = applied, `None` = removed.
+    BuildRedirectDone {
+        project_path: String,
+        kind: crate::build_redirect::ArtifactKind,
+        target_dir: Option<String>,
+        result: Result<String, String>,
+    },
+    SpeedTest {
+        remote: String,
+        result: Result<SpeedTestReport, String>,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
