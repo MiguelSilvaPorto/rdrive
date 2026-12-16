@@ -1,0 +1,21 @@
+[package]
+name = "rdrive-sync"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+rdrive-core.workspace = true
+rdrive-rclone.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+chrono.workspace = true
+uuid.workspace = true
+notify.workspace = true
+sha2.workspace = true
+async-trait.workspace = true
+tracing.workspace = true
+dirs.workspace = true
+
+[dev-dependencies]
+rdrive-terabox.workspace = true

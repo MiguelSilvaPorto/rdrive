@@ -18,6 +18,8 @@ Estado do projeto e notas técnicas. Ver `CHANGELOG.md` para o histórico.
 
 - TeraBox: implementado nativamente em Rust no crate `rdrive-terabox` (cliente da API web com cookie + bridge WebDAV local em 127.0.0.1 com token por execucao). O rclone oficial usa o backend `webdav` nativo apontando ao bridge; o Rdrive gera `rclone-bridge.conf` para comandos de dados e mantem `type = terabox`/`cookie` no `rclone.conf` real. O snapshot congelado do backend Go (PR #8508) em `vendor/rclone-terabox` e apenas referencia/auditoria (`vendor/UPSTREAM.lock.json`), sem uso em runtime nem atualizacoes automaticas. Ver `docs/TERABOX.md`.
 
+- Sincronizacao: crate `rdrive-sync` faz sincronizacao automatica local -> nuvem com watcher, staging verificado SHA-256, objetos enderecados por conteudo em `<remote>:.rdrive-sync/<pair-id>/objects`, snapshots remotos/locais restauraveis, jornal persistente para retomar apos crash e verificacao/reparo de ficheiros corrompidos. Estado em `<config>/rdrive/sync/`. UI: pagina Sincronizacao. Ver `docs/SYNC.md`.
+
 ## Desenvolvimento
 
 - `cargo dev` (crate `rdrive-dev`): observa `crates/` e `Cargo.toml`, compila `rdrive-app` em segundo plano mantendo a app aberta (corre cópias versionadas em `.rdrive-dev/runs/`) e faz hot-swap quando o build tem sucesso.

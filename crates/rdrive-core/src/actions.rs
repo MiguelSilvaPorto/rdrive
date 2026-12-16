@@ -1,4 +1,4 @@
-use crate::models::{AppSettings, CloudCategory, MountSettings};
+use crate::models::{AppSettings, CloudCategory, MountSettings, SyncPair};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -117,6 +117,38 @@ pub enum UiAction {
     ClearVfsCache {
         remote: Option<String>,
     },
+    CreateSyncPair {
+        name: String,
+        local_path: String,
+        remote: String,
+        remote_path: String,
+        auto_watch: bool,
+        delete_remote: bool,
+        verify_remote: bool,
+    },
+    UpdateSyncPair {
+        pair: SyncPair,
+    },
+    DeleteSyncPair {
+        pair_id: String,
+    },
+    SyncNow {
+        pair_id: String,
+    },
+    PauseSyncPair {
+        pair_id: String,
+    },
+    ResumeSyncPair {
+        pair_id: String,
+    },
+    VerifySyncPair {
+        pair_id: String,
+    },
+    RestoreSyncSnapshot {
+        pair_id: String,
+        snapshot_id: String,
+    },
+    RefreshSync,
     SaveSettings {
         settings: AppSettings,
     },

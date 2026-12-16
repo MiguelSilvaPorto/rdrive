@@ -125,10 +125,11 @@ fn draw_sidebar(ctx: &egui::Context, vm: &mut ViewModel, actions: &mut Vec<UiAct
             widgets::section_label(ui, "NAVEGAÇÃO");
             ui.add_space(2.0);
 
-            let items: [(Page, &str, &str); 5] = [
+            let items: [(Page, &str, &str); 6] = [
                 (Page::Clouds, ph::CLOUD, "Nuvens"),
                 (Page::Explorer, ph::FOLDER_OPEN, "Explorador"),
                 (Page::Transfers, ph::ARROWS_LEFT_RIGHT, "Transferências"),
+                (Page::Sync, ph::CLOUD_ARROW_UP, "Sincronização"),
                 (Page::Cache, ph::DATABASE, "Cache"),
                 (Page::Settings, ph::GEAR, "Definições"),
             ];

@@ -1,7 +1,7 @@
 use crate::cache_dto::{CacheProvenance, CacheSnapshot};
 use crate::models::{
     CloudEntry, CloudProvider, FilePreview, RemoteAbout, RemoteDrive, StorageUsageItem,
-    SystemStatus, TransferJob,
+    SyncPairView, SystemStatus, TransferJob,
 };
 use serde::{Deserialize, Serialize};
 
@@ -67,6 +67,7 @@ pub enum BackendEvent {
         remote: String,
     },
     TrayStatus(String),
+    SyncPairs(Vec<SyncPairView>),
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -329,6 +329,99 @@ pub struct TransferJob {
     pub created_at: String,
 }
 
+// ---------------------------------------------------------------------------
+// Folder sync (crash-safe, versioned)
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum SyncStatus {
+    #[default]
+    Idle,
+    Scanning,
+    Syncing,
+    Verifying,
+    Paused,
+    Error,
+}
+
+impl SyncStatus {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Idle => "Em dia",
+            Self::Scanning => "A analisar",
+            Self::Syncing => "A sincronizar",
+            Self::Verifying => "A verificar",
+            Self::Paused => "Pausada",
+            Self::Error => "Erro",
+        }
+    }
+}
+
+/// Configuration of a local-folder -> cloud-folder automatic sync pair.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct SyncPair {
+    pub id: String,
+    pub name: String,
+    pub local_path: String,
+    pub remote: String,
+    pub remote_path: String,
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    #[serde(default = "default_true")]
+    pub auto_watch: bool,
+    #[serde(default = "default_true")]
+    pub delete_remote: bool,
+    #[serde(default = "default_true")]
+    pub verify_remote: bool,
+    #[serde(default = "default_true")]
+    pub keep_versions: bool,
+}
+
+impl Default for SyncPair {
+    fn default() -> Self {
+        Self {
+            id: String::new(),
+            name: String::new(),
+            local_path: String::new(),
+            remote: String::new(),
+            remote_path: String::new(),
+            enabled: true,
+            auto_watch: true,
+            delete_remote: true,
+            verify_remote: true,
+            keep_versions: true,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+pub struct SyncSnapshotInfo {
+    pub id: String,
+    pub created_at: String,
+    pub files: usize,
+    pub bytes: u64,
+    #[serde(default)]
+    pub message: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct SyncPairView {
+    pub pair: SyncPair,
+    pub status: SyncStatus,
+    pub current_file: Option<String>,
+    pub pending_files: usize,
+    pub bytes_done: u64,
+    pub bytes_total: u64,
+    pub last_snapshot: Option<SyncSnapshotInfo>,
+    pub last_sync_at: Option<String>,
+    pub error: Option<String>,
+    #[serde(default)]
+    pub snapshots: Vec<SyncSnapshotInfo>,
+    #[serde(default)]
+    pub repaired_files: u64,
+}
+
 pub fn format_bytes(bytes: u64) -> String {
     const UNITS: [&str; 5] = ["B", "KB", "MB", "GB", "TB"];
     let mut value = bytes as f64;

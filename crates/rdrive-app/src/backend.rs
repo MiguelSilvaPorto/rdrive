@@ -9,6 +9,7 @@ use rdrive_core::{
 };
 use rdrive_explorer::{Explorer, ExplorerRequest};
 use rdrive_mount::MountManager;
+use rdrive_sync::SyncManager;
 use rdrive_transfers::TransferManager;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -27,6 +28,8 @@ pub struct Backend {
     pub auth_lock: tokio::sync::Mutex<()>,
     /// Local WebDAV bridge exposing TeraBox remotes to the official rclone.
     terabox_bridge: tokio::sync::Mutex<Option<rdrive_terabox::BridgeHandle>>,
+    /// Crash-safe versioned folder synchronization manager.
+    pub sync: Arc<SyncManager>,
 }
 
 impl Backend {
@@ -172,6 +175,7 @@ impl Backend {
 
     pub async fn refresh_all(self: &Arc<Self>) {
         self.sync_terabox_bridge_or_error().await;
+        self.sync.start_workers();
         self.refresh_environment().await;
         let providers = rdrive_rclone::list_providers().await;
         let _ = self.tx.send(BackendEvent::Providers(providers));
@@ -191,6 +195,8 @@ pub fn spawn_backend(
     explorer: Arc<Explorer>,
     transfers: Arc<TransferManager>,
 ) {
+    let sync = SyncManager::load();
+    sync.set_event_sender(tx.clone());
     let backend = Arc::new(Backend {
         config,
         cache: Arc::clone(&cache),
@@ -200,6 +206,7 @@ pub fn spawn_backend(
         tx: tx.clone(),
         auth_lock: tokio::sync::Mutex::new(()),
         terabox_bridge: tokio::sync::Mutex::new(None),
+        sync,
     });
 
     // While any remote is mounted, rescan rclone's VFS cache directory every
@@ -705,6 +712,111 @@ async fn handle_action(backend: Arc<Backend>, action: UiAction) {
                 Err(e) => backend.send_error(e.to_string()),
             }
         }
+        UiAction::CreateSyncPair {
+            name,
+            local_path,
+            remote,
+            remote_path,
+            auto_watch,
+            delete_remote,
+            verify_remote,
+        } => match backend
+            .sync
+            .create_pair(
+                name,
+                local_path,
+                remote,
+                remote_path,
+                auto_watch,
+                delete_remote,
+                verify_remote,
+            )
+            .await
+        {
+            Ok(pair) => {
+                backend.toast(
+                    ToastKind::Success,
+                    format!("Sincronização '{}' criada.", pair.name),
+                );
+                backend.cache.invalidate_remote(&pair.remote);
+            }
+            Err(e) => backend.send_error(e),
+        },
+        UiAction::UpdateSyncPair { pair } => match backend.sync.update_pair(pair).await {
+            Ok(pair) => backend.toast(
+                ToastKind::Success,
+                format!("Sincronização '{}' atualizada.", pair.name),
+            ),
+            Err(e) => backend.send_error(e),
+        },
+        UiAction::DeleteSyncPair { pair_id } => match backend.sync.delete_pair(&pair_id).await {
+            Ok(msg) => backend.toast(ToastKind::Success, msg),
+            Err(e) => backend.send_error(e),
+        },
+        UiAction::SyncNow { pair_id } => {
+            let remote = backend
+                .sync
+                .list_views()
+                .into_iter()
+                .find(|v| v.pair.id == pair_id)
+                .map(|v| v.pair.remote);
+            match backend.sync.sync_now(&pair_id).await {
+                Ok(msg) => {
+                    if let Some(remote) = remote {
+                        backend.cache.invalidate_remote(&remote);
+                    }
+                    backend.toast(ToastKind::Success, msg);
+                }
+                Err(e) => backend.send_error(e),
+            }
+        }
+        UiAction::PauseSyncPair { pair_id } => match backend.sync.pause_pair(&pair_id).await {
+            Ok(msg) => backend.toast(ToastKind::Info, msg),
+            Err(e) => backend.send_error(e),
+        },
+        UiAction::ResumeSyncPair { pair_id } => match backend.sync.resume_pair(&pair_id).await {
+            Ok(msg) => backend.toast(ToastKind::Info, msg),
+            Err(e) => backend.send_error(e),
+        },
+        UiAction::VerifySyncPair { pair_id } => {
+            let remote = backend
+                .sync
+                .list_views()
+                .into_iter()
+                .find(|v| v.pair.id == pair_id)
+                .map(|v| v.pair.remote);
+            backend.toast(ToastKind::Info, "A verificar integridade na nuvem...");
+            match backend.sync.verify_pair(&pair_id).await {
+                Ok(msg) => {
+                    if let Some(remote) = remote {
+                        backend.cache.invalidate_remote(&remote);
+                    }
+                    backend.toast(ToastKind::Success, msg);
+                }
+                Err(e) => backend.send_error(e),
+            }
+        }
+        UiAction::RestoreSyncSnapshot {
+            pair_id,
+            snapshot_id,
+        } => {
+            let remote = backend
+                .sync
+                .list_views()
+                .into_iter()
+                .find(|v| v.pair.id == pair_id)
+                .map(|v| v.pair.remote);
+            match backend.sync.restore_snapshot(&pair_id, &snapshot_id).await {
+                Ok(msg) => {
+                    if let Some(remote) = remote {
+                        backend.cache.invalidate_remote(&remote);
+                    }
+                    backend.toast(ToastKind::Success, msg);
+                }
+                Err(e) => backend.send_error(e),
+            }
+        }
+        UiAction::RefreshSync => backend.sync.publish(),
         UiAction::SaveSettings { settings } => {
             let saved: AppSettings = backend.config.replace(settings);
             let _ = saved;

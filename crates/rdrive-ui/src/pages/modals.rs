@@ -939,6 +939,101 @@ pub fn draw(ctx: &egui::Context, vm: &mut ViewModel, actions: &mut Vec<UiAction>
     }
 
     // ------------------------------------------------------------------
+    // Confirm delete sync pair
+    // ------------------------------------------------------------------
+    if let Some(pair_id) = vm.confirm_delete_sync.clone() {
+        let mut open = true;
+        let mut open_win = true;
+        let mut confirm = false;
+        let name = vm
+            .sync_pairs
+            .iter()
+            .find(|v| v.pair.id == pair_id)
+            .map(|v| v.pair.name.clone())
+            .unwrap_or_else(|| pair_id.clone());
+        modal(
+            ctx,
+            "delete-sync",
+            "Remover sincronização",
+            400.0,
+            Some(&mut open_win),
+            |ui| {
+                ui.label(format!(
+                    "Remover a sincronização '{}'? Os ficheiros locais e na nuvem não são apagados, mas deixam de ser sincronizados automaticamente.",
+                    name
+                ));
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    if button(ui, format!("{}  Remover", ph::TRASH), BtnKind::Danger).clicked() {
+                        confirm = true;
+                    }
+                    if button(ui, "Cancelar", BtnKind::Secondary).clicked() {
+                        open = false;
+                    }
+                });
+            },
+        );
+        if !open_win {
+            open = false;
+        }
+        if confirm {
+            actions.push(UiAction::DeleteSyncPair { pair_id });
+            vm.confirm_delete_sync = None;
+        } else if !open {
+            vm.confirm_delete_sync = None;
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Confirm restore sync snapshot
+    // ------------------------------------------------------------------
+    if let Some((pair_id, snapshot_id)) = vm.confirm_restore_sync.clone() {
+        let mut open = true;
+        let mut open_win = true;
+        let mut confirm = false;
+        modal(
+            ctx,
+            "restore-sync",
+            "Restaurar versão",
+            440.0,
+            Some(&mut open_win),
+            |ui| {
+                ui.label(format!(
+                    "Restaurar a versão '{}' na pasta local e na pasta da nuvem? As alterações mais recentes continuam preservadas no histórico de objetos/versões.",
+                    snapshot_id
+                ));
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    if button(
+                        ui,
+                        format!("{}  Restaurar", ph::ARROW_CLOCKWISE),
+                        BtnKind::Primary,
+                    )
+                    .clicked()
+                    {
+                        confirm = true;
+                    }
+                    if button(ui, "Cancelar", BtnKind::Secondary).clicked() {
+                        open = false;
+                    }
+                });
+            },
+        );
+        if !open_win {
+            open = false;
+        }
+        if confirm {
+            actions.push(UiAction::RestoreSyncSnapshot {
+                pair_id,
+                snapshot_id,
+            });
+            vm.confirm_restore_sync = None;
+        } else if !open {
+            vm.confirm_restore_sync = None;
+        }
+    }
+
+    // ------------------------------------------------------------------
     // Confirm empty trash
     // ------------------------------------------------------------------
     if let Some(remote) = vm.confirm_empty_trash.clone() {

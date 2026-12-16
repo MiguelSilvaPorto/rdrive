@@ -88,3 +88,4 @@ cargo build -p rdrive-app --release  # release
 - [`docs/HANDOFF.md`](docs/HANDOFF.md) — notas técnicas.
 - [`docs/OAUTH_BRANDING.md`](docs/OAUTH_BRANDING.md) — credenciais próprias por provedor e como mostrar o nome/ícone do Rdrive no login OAuth.
 - [`docs/TERABOX.md`](docs/TERABOX.md) — integração TeraBox via rclone com backend `terabox` + extensão de cookie.
+- [`docs/SYNC.md`](docs/SYNC.md) — sincronização automática de pastas crash-safe, verificação SHA-256 e versionamento estilo Git.

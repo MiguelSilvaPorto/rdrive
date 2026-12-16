@@ -138,7 +138,7 @@ fn command() -> Command {
 
 /// Command for data operations; routes through the TeraBox bridge config when
 /// active.
-fn data_command() -> Command {
+pub fn data_command() -> Command {
     let mut cmd = command();
     apply_config(&mut cmd);
     cmd

@@ -19,6 +19,7 @@ rdrive-rclone = { path = "crates/rdrive-rclone" }
 rdrive-mount = { path = "crates/rdrive-mount" }
 rdrive-transfers = { path = "crates/rdrive-transfers" }
 rdrive-explorer = { path = "crates/rdrive-explorer" }
+rdrive-sync = { path = "crates/rdrive-sync" }
 rdrive-platform = { path = "crates/rdrive-platform" }
 rdrive-terabox = { path = "crates/rdrive-terabox" }
 rdrive-ui = { path = "crates/rdrive-ui" }
@@ -50,6 +51,8 @@ futures-util = "0.3"
 md5 = "0.7"
 base64 = "0.22"
 percent-encoding = "2"
+sha2 = "0.10"
+async-trait = "0.1"
 
 # Faster incremental builds for debug binaries while keeping dependencies optimized
 # enough for a smooth egui UI.

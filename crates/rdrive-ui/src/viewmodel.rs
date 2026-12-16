@@ -1,7 +1,7 @@
 use rdrive_core::{
     AppSettings, BackendEvent, CacheProvenance, CacheSnapshot, CloudCategory, CloudEntry,
     CloudProvider, FilePreview, MountSettings, RemoteAbout, RemoteDrive, StorageUsageItem,
-    SystemStatus, ToastKind, TransferJob, UiAction,
+    SyncPairView, SystemStatus, ToastKind, TransferJob, UiAction,
 };
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
@@ -12,6 +12,7 @@ pub enum Page {
     Clouds,
     Explorer,
     Transfers,
+    Sync,
     Cache,
     Settings,
 }
@@ -192,6 +193,31 @@ impl Default for TransferForm {
     }
 }
 
+#[derive(Debug, Clone)]
+pub struct SyncForm {
+    pub name: String,
+    pub local_path: String,
+    pub remote: String,
+    pub remote_path: String,
+    pub auto_watch: bool,
+    pub delete_remote: bool,
+    pub verify_remote: bool,
+}
+
+impl Default for SyncForm {
+    fn default() -> Self {
+        Self {
+            name: String::new(),
+            local_path: String::new(),
+            remote: String::new(),
+            remote_path: String::new(),
+            auto_watch: true,
+            delete_remote: true,
+            verify_remote: true,
+        }
+    }
+}
+
 pub struct ViewModel {
     pub page: Page,
     pub settings: AppSettings,
@@ -216,7 +242,11 @@ pub struct ViewModel {
     pub confirm_delete_paths: Option<Vec<rdrive_core::PathTarget>>,
     pub confirm_delete_remote: Option<String>,
     pub confirm_empty_trash: Option<String>,
+    pub confirm_delete_sync: Option<String>,
+    pub confirm_restore_sync: Option<(String, String)>,
     pub transfer_form: TransferForm,
+    pub sync_pairs: Vec<SyncPairView>,
+    pub sync_form: SyncForm,
 
     pub installing_rclone: bool,
     pub vfs_scanning: bool,
@@ -256,7 +286,11 @@ impl ViewModel {
             confirm_delete_paths: None,
             confirm_delete_remote: None,
             confirm_empty_trash: None,
+            confirm_delete_sync: None,
+            confirm_restore_sync: None,
             transfer_form: TransferForm::default(),
+            sync_pairs: Vec::new(),
+            sync_form: SyncForm::default(),
             installing_rclone: false,
             vfs_scanning: false,
             tray_speed_note: true,
@@ -554,6 +588,9 @@ impl ViewModel {
                 }
             }
             BackendEvent::TrayStatus(_) => {}
+            BackendEvent::SyncPairs(list) => {
+                self.sync_pairs = list;
+            }
         }
     }
 }
