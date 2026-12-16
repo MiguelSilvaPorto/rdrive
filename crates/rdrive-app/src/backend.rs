@@ -1013,7 +1013,8 @@ async fn create_local_workspace(
         .file_name()
         .map(|n| n.to_string_lossy().to_string())
         .unwrap_or_default();
-    // Local -> cloud only: never delete cloud files the copy does not have.
+    // Local -> cloud. Deleting a file in the copy deletes it in the cloud too,
+    // but only files this sync uploaded itself (cloud-only files are left alone).
     backend
         .sync
         .create_pair_with_excludes(
@@ -1022,7 +1023,7 @@ async fn create_local_workspace(
             remote.clone(),
             rel,
             true,
-            false,
+            true,
             false,
             SKIP.iter().map(|s| s.to_string()).collect(),
         )

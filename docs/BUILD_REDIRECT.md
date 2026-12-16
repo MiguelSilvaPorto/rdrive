@@ -37,7 +37,9 @@ redirecionado. Para projetos Node o pop-up oferece **Criar cópia local**:
 1. copia o projeto (sem `node_modules`) para `…\build-cache\<projeto>-<hash>\workspace\<pasta>`;
 2. cria uma Sincronização local → nuvem do projeto, com `node_modules` excluído
    (cópia e monitoramento ignoram a pasta);
-3. a sincronização só envia/atualiza arquivos, nunca apaga na nuvem.
+3. a sincronização envia criações, edições **e exclusões** feitas na cópia; só
+   apaga na nuvem arquivos que ela mesma enviou antes (arquivos que existem só
+   na nuvem não são tocados).
 Abra a cópia no editor e rode `npm install` nela. Edições feitas direto na
 nuvem **não** voltam para a cópia (sincronização é de mão única).
 A sincronização aparece na página Sincronização e pode ser pausada/removida lá.
