@@ -43,3 +43,15 @@ redirecionado. Para projetos Node o pop-up oferece **Criar cópia local**:
 Abra a cópia no editor e rode `npm install` nela. Edições feitas direto na
 nuvem **não** voltam para a cópia (sincronização é de mão única).
 A sincronização aparece na página Sincronização e pode ser pausada/removida lá.
+
+## Conflitos (edição na nuvem x edição local)
+Antes de sobrescrever um arquivo **já sincronizado antes**, o motor confere o
+hash dele na nuvem. Se a nuvem mudou desde a última sincronização (ex.: edição
+em outro PC) e você também mudou o arquivo localmente, a versão da nuvem é
+preservada como `nome.nuvem-conflito-AAAAMMDD-HHMMSS.ext` ao lado do original e
+só então a sua versão é gravada. A página Sincronização mostra o aviso.
+- Não conferimos arquivos novos (nunca sincronizados): isso evita um hash na
+  nuvem por arquivo na primeira sincronização.
+- Se não for possível ler o hash na nuvem (sem internet), nada é sobrescrito e a
+  sincronização tenta de novo depois.
+- A mudança feita só na nuvem continua não chegando na cópia local.

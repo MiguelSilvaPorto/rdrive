@@ -357,3 +357,62 @@ async fn excluded_folders_are_not_synced() {
     assert!(storage.read_raw("test:proj/package.json").is_some());
     assert!(!storage.exists("test:proj/node_modules/dep/i.js").await.unwrap());
 }
+
+fn find_files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+    if let Ok(rd) = std::fs::read_dir(dir) {
+        for e in rd.flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                find_files(&p, out);
+            } else {
+                out.push(p);
+            }
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn cloud_edit_is_preserved_as_conflict_copy() {
+    let root = temp_dir("conf");
+    let local = temp_dir("conf-local");
+    let remote = temp_dir("conf-remote");
+    std::fs::write(local.join("a.txt"), b"one").unwrap();
+    std::fs::write(local.join("keep.txt"), b"untouched").unwrap();
+    let storage = FakeStorage::new(remote.clone());
+    let manager = SyncManager::with_storage(Arc::new(storage.clone()), root);
+    let pair = manager
+        .create_pair(
+            "p".to_string(),
+            local.to_string_lossy().to_string(),
+            "test".to_string(),
+            "proj".to_string(),
+            false,
+            true,
+            true,
+        )
+        .await
+        .unwrap();
+    manager.sync_now(&pair.id).await.unwrap();
+
+    // Someone edits a.txt in the cloud AND the user edits it locally.
+    storage.write_raw("test:proj/a.txt", b"cloud edit");
+    std::fs::write(local.join("a.txt"), b"local edit").unwrap();
+    let summary = manager.sync_now(&pair.id).await.unwrap();
+    assert!(summary.contains("conflito"), "{summary}");
+    assert_eq!(storage.read_raw("test:proj/a.txt").unwrap(), b"local edit");
+    let mut files = Vec::new();
+    find_files(&remote, &mut files);
+    let conflict = files
+        .iter()
+        .find(|p| p.to_string_lossy().contains("nuvem-conflito"))
+        .expect("conflict copy must exist");
+    assert!(conflict.to_string_lossy().ends_with(".txt"));
+    assert_eq!(std::fs::read(conflict).unwrap(), b"cloud edit");
+    assert_eq!(manager.list_views()[0].conflict_files, 1);
+
+    // A plain local edit with an untouched cloud copy is NOT a conflict.
+    std::fs::write(local.join("keep.txt"), b"edited").unwrap();
+    let summary = manager.sync_now(&pair.id).await.unwrap();
+    assert!(!summary.contains("conflito"), "{summary}");
+    assert_eq!(manager.list_views()[0].conflict_files, 0);
+}

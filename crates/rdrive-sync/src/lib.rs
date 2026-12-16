@@ -130,6 +130,8 @@ struct StatusFields {
     error: Option<String>,
     snapshots: Vec<SyncSnapshotInfo>,
     repaired_files: u64,
+    /// Cloud versions preserved as conflict copies in the current sync.
+    conflict_files: u64,
 }
 
 struct PairRuntime {
@@ -334,6 +336,18 @@ fn snapshot_remote_target(pair: &SyncPair, snapshot_id: &str) -> String {
     )
 }
 
+/// `src/a.txt` -> `src/a.nuvem-conflito-20261215-231500.txt`.
+fn conflict_rel(rel: &str, stamp: &str) -> String {
+    let (dir, file) = match rel.rfind('/') {
+        Some(i) => (&rel[..=i], &rel[i + 1..]),
+        None => ("", rel),
+    };
+    match file.rfind('.') {
+        Some(i) if i > 0 => format!("{dir}{}.nuvem-conflito-{stamp}{}", &file[..i], &file[i..]),
+        _ => format!("{dir}{file}.nuvem-conflito-{stamp}"),
+    }
+}
+
 fn target_remote_target(pair: &SyncPair, rel: &str) -> String {
     remote_target(&pair.remote, &join_rel(&pair.remote_path, rel))
 }
@@ -492,6 +506,7 @@ impl SyncManager {
                 error: st.error,
                 snapshots: st.snapshots,
                 repaired_files: st.repaired_files,
+                conflict_files: st.conflict_files,
             });
         }
         views
@@ -850,6 +865,7 @@ impl SyncManager {
             s.bytes_total = 0;
             s.error = None;
             s.repaired_files = 0;
+            s.conflict_files = 0;
         });
         let result = self.run_sync(&pair, &rt, manual).await;
         match &result {
@@ -1111,8 +1127,14 @@ impl SyncManager {
             s.snapshots = state.snapshots.clone();
             s.error = None;
         });
+        let conflicts = rt.status.lock().unwrap().conflict_files;
+        let conflict_note = if conflicts > 0 {
+            format!(" {conflicts} conflito(s): versão da nuvem guardada como '*.nuvem-conflito-*'.")
+        } else {
+            String::new()
+        };
         Ok(format!(
-            "Sincronizado: {} alteração(ões), {} remoção(ões), versão {}.",
+            "Sincronizado: {} alteração(ões), {} remoção(ões), versão {}.{conflict_note}",
             changes.len(),
             deletions.len(),
             snapshot_id
@@ -1247,6 +1269,27 @@ impl SyncManager {
                 state.journal = None;
                 let _ = self.persist_state(pair, rt, state).await;
                 return Err(format!("Falha ao enviar '{rel}': {last_err}"));
+            }
+        }
+
+        // Conflict guard: if the cloud copy of a previously synced file was
+        // changed by someone else since our last sync, keep that version as a
+        // conflict copy instead of silently overwriting it.
+        if let Some(prev) = state.files.get(rel).map(|e| e.sha256.clone()) {
+            if prev != entry.sha256 && self.inner.storage.exists(&target).await? {
+                let remote_hash = self.inner.storage.sha256(&target).await.map_err(|e| {
+                    format!("Não foi possível verificar '{rel}' na nuvem antes de sobrescrever: {e}")
+                })?;
+                if remote_hash != prev && remote_hash != entry.sha256 {
+                    let stamp = Local::now().format("%Y%m%d-%H%M%S").to_string();
+                    let conflict = target_remote_target(pair, &conflict_rel(rel, &stamp));
+                    self.inner.storage.rename(&target, &conflict).await.map_err(|e| {
+                        format!(
+                            "Conflito em '{rel}': a nuvem foi alterada e a versão dela não pôde ser preservada ({e}). Nada foi sobrescrito."
+                        )
+                    })?;
+                    self.update_status(rt, |s| s.conflict_files += 1);
+                }
             }
         }
 

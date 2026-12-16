@@ -486,6 +486,9 @@ pub struct SyncPairView {
     pub snapshots: Vec<SyncSnapshotInfo>,
     #[serde(default)]
     pub repaired_files: u64,
+    /// Cloud versions preserved as conflict copies in the last sync.
+    #[serde(default)]
+    pub conflict_files: u64,
 }
 
 pub fn format_bytes(bytes: u64) -> String {

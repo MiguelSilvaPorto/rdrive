@@ -258,6 +258,17 @@ fn draw_pair_card(
                             .color(fg),
                     );
                 });
+            if view.conflict_files > 0 {
+                ui.label(
+                    RichText::new(format!(
+                        "{} {} conflito(s): versão da nuvem guardada como *.nuvem-conflito-*",
+                        ph::WARNING,
+                        view.conflict_files
+                    ))
+                    .small()
+                    .color(theme::warn_color(dark)),
+                );
+            }
             if view.repaired_files > 0 {
                 ui.label(
                     RichText::new(format!(
