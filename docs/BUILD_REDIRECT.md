@@ -30,3 +30,14 @@ artefatos** num disco local; o código-fonte continua na nuvem.
 - Detecção por processo: só vê builds do mesmo usuário em execução.
 - O `target` antigo na nuvem não é apagado automaticamente.
 - Junction/symlink em `node_modules` depende do suporte do drive montado.
+
+## Node em drives sem suporte a links: cópia local sincronizada
+O WinFsp recusa junction e symlink, então `node_modules` não pode ser
+redirecionado. Para projetos Node o pop-up oferece **Criar cópia local**:
+1. copia o projeto (sem `node_modules`) para `…\build-cache\<projeto>-<hash>\workspace\<pasta>`;
+2. cria uma Sincronização local → nuvem do projeto, com `node_modules` excluído
+   (cópia e monitoramento ignoram a pasta);
+3. a sincronização só envia/atualiza arquivos, nunca apaga na nuvem.
+Abra a cópia no editor e rode `npm install` nela. Edições feitas direto na
+nuvem **não** voltam para a cópia (sincronização é de mão única).
+A sincronização aparece na página Sincronização e pode ser pausada/removida lá.

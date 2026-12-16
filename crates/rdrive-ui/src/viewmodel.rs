@@ -275,6 +275,8 @@ pub struct BuildPromptDraft {
     pub prompt: BuildRedirectPrompt,
     /// Editable local destination for the artifacts.
     pub target_dir: String,
+    /// Editable folder for the synced local copy (Node projects).
+    pub workspace_dir: String,
     pub busy: bool,
     /// Last failure, shown inside the pop-up (the main window may be hidden).
     pub error: Option<String>,
@@ -670,6 +672,7 @@ impl ViewModel {
                 if !dup {
                     self.build_prompts.push(BuildPromptDraft {
                         target_dir: prompt.suggested_dir.clone(),
+                        workspace_dir: prompt.workspace_dir.clone().unwrap_or_default(),
                         prompt,
                         busy: false,
                         error: None,
@@ -681,6 +684,7 @@ impl ViewModel {
                 project_path,
                 kind,
                 target_dir,
+                local_copy,
                 result,
             } => {
                 let same = |p: &str, k| p == project_path && k == kind;
@@ -694,6 +698,7 @@ impl ViewModel {
                                 project_path: project_path.clone(),
                                 kind,
                                 target_dir: dir,
+                                local_copy,
                             });
                         }
                         self.build_prompts

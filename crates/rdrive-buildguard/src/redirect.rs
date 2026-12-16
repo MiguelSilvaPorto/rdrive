@@ -21,6 +21,57 @@ pub fn suggested_target_dir(base: Option<&str>, project: &str, kind: ArtifactKin
     base.join(project_slug(project)).join(kind.dir_name())
 }
 
+/// `<base>/<project>-<hash>/workspace/<original folder name>`.
+pub fn suggested_workspace_dir(base: Option<&str>, project: &str) -> PathBuf {
+    let base = base
+        .filter(|b| !b.trim().is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(default_base_dir);
+    let name = Path::new(project.trim_end_matches(['/', '\\']))
+        .file_name()
+        .map(|n| n.to_os_string())
+        .unwrap_or_else(|| "projeto".into());
+    base.join(project_slug(project)).join("workspace").join(name)
+}
+
+/// Copies `src` into `dst` (must be absent or empty), skipping any file or
+/// folder whose name is in `skip`. Returns the number of files copied.
+pub fn copy_project(src: &Path, dst: &Path, skip: &[&str]) -> Result<u64, String> {
+    if !src.is_dir() {
+        return Err(format!("Projeto não encontrado: {}", src.display()));
+    }
+    if dst.exists() && std::fs::read_dir(dst).map(|mut d| d.next().is_some()).unwrap_or(true) {
+        return Err(format!("A pasta de destino já existe e não está vazia: {}", dst.display()));
+    }
+    fn walk(src: &Path, dst: &Path, skip: &[&str], n: &mut u64) -> Result<(), String> {
+        std::fs::create_dir_all(dst).map_err(|e| format!("Criar '{}': {e}", dst.display()))?;
+        for entry in std::fs::read_dir(src).map_err(|e| format!("Ler '{}': {e}", src.display()))? {
+            let entry = entry.map_err(|e| format!("Ler '{}': {e}", src.display()))?;
+            let name = entry.file_name();
+            if skip.iter().any(|s| name.to_string_lossy() == *s) {
+                continue;
+            }
+            let from = entry.path();
+            let to = dst.join(&name);
+            let ty = entry.file_type().map_err(|e| format!("'{}': {e}", from.display()))?;
+            if ty.is_symlink() {
+                continue;
+            }
+            if ty.is_dir() {
+                walk(&from, &to, skip, n)?;
+            } else {
+                std::fs::copy(&from, &to)
+                    .map_err(|e| format!("Copiar '{}': {e}", from.display()))?;
+                *n += 1;
+            }
+        }
+        Ok(())
+    }
+    let mut n = 0;
+    walk(src, dst, skip, &mut n)?;
+    Ok(n)
+}
+
 fn cargo_config_path(project: &Path) -> PathBuf {
     project.join(".cargo").join("config.toml")
 }
@@ -246,6 +297,23 @@ fn remove_link(link: &Path) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn copy_project_skips_artifacts() {
+        let root = std::env::temp_dir().join(format!("rdrive-cp-{}", std::process::id()));
+        let (src, dst) = (root.join("src"), root.join("dst"));
+        std::fs::create_dir_all(src.join("node_modules/x")).unwrap();
+        std::fs::create_dir_all(src.join("lib")).unwrap();
+        std::fs::write(src.join("node_modules/x/i.js"), "x").unwrap();
+        std::fs::write(src.join("package.json"), "{}").unwrap();
+        std::fs::write(src.join("lib/a.js"), "a").unwrap();
+        let n = copy_project(&src, &dst, &["node_modules"]).unwrap();
+        assert_eq!(n, 2);
+        assert!(dst.join("lib/a.js").is_file());
+        assert!(!dst.join("node_modules").exists());
+        assert!(copy_project(&src, &dst, &["node_modules"]).is_err()); // dst not empty
+        let _ = std::fs::remove_dir_all(&root);
+    }
 
     #[test]
     fn creates_build_section_when_missing() {

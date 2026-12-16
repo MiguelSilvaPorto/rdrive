@@ -325,3 +325,35 @@ async fn rclone_storage_roundtrip_against_local_alias_remote() {
     }
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn excluded_folders_are_not_synced() {
+    let root = temp_dir("excl");
+    let local = temp_dir("excl-local");
+    let remote = temp_dir("excl-remote");
+    std::fs::create_dir_all(local.join("node_modules").join("dep")).unwrap();
+    std::fs::create_dir_all(local.join("src")).unwrap();
+    std::fs::write(local.join("node_modules").join("dep").join("i.js"), b"junk").unwrap();
+    std::fs::write(local.join("src").join("app.js"), b"code").unwrap();
+    std::fs::write(local.join("package.json"), b"{}").unwrap();
+
+    let storage = FakeStorage::new(remote.clone());
+    let manager = SyncManager::with_storage(Arc::new(storage.clone()), root);
+    let pair = manager
+        .create_pair_with_excludes(
+            "p".to_string(),
+            local.to_string_lossy().to_string(),
+            "test".to_string(),
+            "proj".to_string(),
+            false,
+            false,
+            false,
+            vec!["node_modules".to_string()],
+        )
+        .await
+        .unwrap();
+    manager.sync_now(&pair.id).await.unwrap();
+    assert_eq!(storage.read_raw("test:proj/src/app.js").unwrap(), b"code");
+    assert!(storage.read_raw("test:proj/package.json").is_some());
+    assert!(!storage.exists("test:proj/node_modules/dep/i.js").await.unwrap());
+}

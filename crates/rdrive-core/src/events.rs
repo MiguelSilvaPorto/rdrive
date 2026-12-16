@@ -75,6 +75,7 @@ pub enum BackendEvent {
         project_path: String,
         kind: crate::build_redirect::ArtifactKind,
         target_dir: Option<String>,
+        local_copy: bool,
         result: Result<String, String>,
     },
     SpeedTest {

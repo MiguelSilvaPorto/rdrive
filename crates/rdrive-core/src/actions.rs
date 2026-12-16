@@ -175,6 +175,13 @@ pub enum UiAction {
         kind: crate::build_redirect::ArtifactKind,
         target_dir: String,
     },
+    /// Copy a cloud project to a local folder and keep it synced back to the
+    /// cloud (artifacts such as node_modules are excluded from the sync).
+    CreateLocalWorkspace {
+        project_path: String,
+        kind: crate::build_redirect::ArtifactKind,
+        local_dir: String,
+    },
     /// Undo a redirection made by Rdrive.
     RemoveBuildRedirect {
         project_path: String,

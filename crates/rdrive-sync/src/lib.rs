@@ -348,10 +348,14 @@ fn local_path_for(root: &Path, rel: &str) -> PathBuf {
     path
 }
 
-fn scan_local_manifest(root: &Path) -> Result<BTreeMap<String, ManifestEntry>, String> {
+fn scan_local_manifest(
+    root: &Path,
+    excludes: &[String],
+) -> Result<BTreeMap<String, ManifestEntry>, String> {
     fn walk(
         root: &Path,
         dir: &Path,
+        excludes: &[String],
         out: &mut BTreeMap<String, ManifestEntry>,
     ) -> Result<(), String> {
         let entries = std::fs::read_dir(dir)
@@ -363,6 +367,14 @@ fn scan_local_manifest(root: &Path) -> Result<BTreeMap<String, ManifestEntry>, S
                 Err(e) => return Err(format!("Ler pasta '{}': {e}", dir.display())),
             };
             let path = entry.path();
+            if !excludes.is_empty() {
+                let skip = path
+                    .file_name()
+                    .is_some_and(|n| excludes.iter().any(|x| n.to_string_lossy() == x.as_str()));
+                if skip {
+                    continue;
+                }
+            }
             let meta = match std::fs::symlink_metadata(&path) {
                 Ok(m) => m,
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
@@ -372,7 +384,7 @@ fn scan_local_manifest(root: &Path) -> Result<BTreeMap<String, ManifestEntry>, S
                 continue;
             }
             if meta.is_dir() {
-                walk(root, &path, out)?;
+                walk(root, &path, excludes, out)?;
                 continue;
             }
             if !meta.is_file() {
@@ -413,7 +425,7 @@ fn scan_local_manifest(root: &Path) -> Result<BTreeMap<String, ManifestEntry>, S
         Ok(())
     }
     let mut out = BTreeMap::new();
-    walk(root, root, &mut out)?;
+    walk(root, root, excludes, &mut out)?;
     Ok(out)
 }
 
@@ -539,6 +551,31 @@ impl SyncManager {
         delete_remote: bool,
         verify_remote: bool,
     ) -> Result<SyncPair, String> {
+        self.create_pair_with_excludes(
+            name,
+            local_path,
+            remote,
+            remote_path,
+            auto_watch,
+            delete_remote,
+            verify_remote,
+            Vec::new(),
+        )
+        .await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub async fn create_pair_with_excludes(
+        self: &Arc<Self>,
+        name: String,
+        local_path: String,
+        remote: String,
+        remote_path: String,
+        auto_watch: bool,
+        delete_remote: bool,
+        verify_remote: bool,
+        excludes: Vec<String>,
+    ) -> Result<SyncPair, String> {
         let local_path = local_path.trim().to_string();
         if local_path.is_empty() || !Path::new(&local_path).is_dir() {
             return Err("Selecione uma pasta local existente para sincronizar.".to_string());
@@ -567,6 +604,7 @@ impl SyncManager {
             delete_remote,
             verify_remote,
             keep_versions: true,
+            excludes,
         };
         {
             let mut config = self.inner.config.lock().unwrap();
@@ -695,10 +733,22 @@ impl SyncManager {
         }
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<()>();
         let event_tx = tx.clone();
+        let watch_excludes = pair.excludes.clone();
         let watcher = match notify::recommended_watcher(
             move |res: notify::Result<notify::Event>| {
-                if res.is_ok() {
-                    let _ = event_tx.send(());
+                if let Ok(event) = res {
+                    // Ignore churn inside excluded folders (e.g. npm install).
+                    let relevant = event.paths.is_empty()
+                        || event.paths.iter().any(|p| {
+                            !p.components().any(|c| {
+                                watch_excludes
+                                    .iter()
+                                    .any(|x| c.as_os_str().to_string_lossy() == x.as_str())
+                            })
+                        });
+                    if relevant {
+                        let _ = event_tx.send(());
+                    }
                 }
             },
         ) {
@@ -870,7 +920,10 @@ impl SyncManager {
         self.recover_journal(pair, rt, &mut state).await?;
 
         let scan_root = local_root.clone();
-        let local_manifest = tokio::task::spawn_blocking(move || scan_local_manifest(&scan_root))
+        let scan_excludes = pair.excludes.clone();
+        let local_manifest = tokio::task::spawn_blocking(move || {
+            scan_local_manifest(&scan_root, &scan_excludes)
+        })
             .await
             .map_err(|e| format!("Falha ao analisar a pasta local: {e}"))??;
 

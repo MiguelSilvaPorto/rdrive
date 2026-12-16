@@ -9,6 +9,7 @@ mod redirect;
 mod watcher;
 
 pub use redirect::{
-    apply_redirect, default_base_dir, is_redirected, remove_redirect, suggested_target_dir,
+    apply_redirect, copy_project, default_base_dir, is_redirected, remove_redirect,
+    suggested_target_dir, suggested_workspace_dir,
 };
 pub use watcher::{find_project_root, spawn_watcher};

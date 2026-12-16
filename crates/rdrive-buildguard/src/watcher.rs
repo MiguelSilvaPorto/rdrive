@@ -1,4 +1,4 @@
-use crate::redirect::{is_redirected, suggested_target_dir};
+use crate::redirect::{is_redirected, suggested_target_dir, suggested_workspace_dir};
 use rdrive_core::{
     classify_builder, is_under, project_key, ArtifactKind, BackendEvent, BuildRedirectPrompt,
     BuildRedirectSettings,
@@ -100,10 +100,15 @@ pub fn spawn_watcher(
                     ),
                 );
                 let _ = tx.send(BackendEvent::BuildRedirectPrompt(BuildRedirectPrompt {
-                    project_path: project_text,
+                    project_path: project_text.clone(),
                     kind,
                     trigger: name,
                     suggested_dir: suggested.to_string_lossy().to_string(),
+                    workspace_dir: (kind == ArtifactKind::NodeModules).then(|| {
+                        suggested_workspace_dir(cfg.base_dir.as_deref(), &project_text)
+                            .to_string_lossy()
+                            .to_string()
+                    }),
                 }));
             }
         }

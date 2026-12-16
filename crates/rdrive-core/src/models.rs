@@ -438,6 +438,9 @@ pub struct SyncPair {
     pub verify_remote: bool,
     #[serde(default = "default_true")]
     pub keep_versions: bool,
+    /// File/folder names skipped at any depth (e.g. `node_modules`).
+    #[serde(default)]
+    pub excludes: Vec<String>,
 }
 
 impl Default for SyncPair {
@@ -453,6 +456,7 @@ impl Default for SyncPair {
             delete_remote: true,
             verify_remote: true,
             keep_versions: true,
+            excludes: Vec::new(),
         }
     }
 }

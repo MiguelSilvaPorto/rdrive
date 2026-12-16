@@ -54,6 +54,9 @@ pub struct RedirectRecord {
     pub project_path: String,
     pub kind: ArtifactKind,
     pub target_dir: String,
+    /// `target_dir` is a synced local copy of the project (not a link).
+    #[serde(default)]
+    pub local_copy: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -88,6 +91,8 @@ pub struct BuildRedirectPrompt {
     /// Process that triggered the detection (e.g. `cargo.exe`).
     pub trigger: String,
     pub suggested_dir: String,
+    /// Suggested folder for a synced local working copy (Node projects).
+    pub workspace_dir: Option<String>,
 }
 
 fn normalize(path: &str) -> String {
@@ -96,6 +101,17 @@ fn normalize(path: &str) -> String {
         s.pop();
     }
     s
+}
+
+/// `path` relative to `root` using `/` separators (`None` if not inside).
+pub fn relative_to(path: &str, root: &str) -> Option<String> {
+    if !is_under(path, root) {
+        return None;
+    }
+    let p = path.replace('\\', "/");
+    let r = root.replace('\\', "/");
+    let r = r.trim_end_matches('/');
+    Some(p[r.len()..].trim_matches('/').to_string())
 }
 
 /// Stable identifier for "this kind of artifact in this project".
@@ -177,6 +193,14 @@ mod tests {
         assert!(is_under("/mnt/cloud/p", "/mnt/cloud/"));
         assert!(!is_under("/mnt/cloud2/p", "/mnt/cloud"));
         assert!(!is_under("C:/x", ""));
+    }
+
+    #[test]
+    fn relative_paths() {
+        assert_eq!(relative_to(r"Y:\proj\app\", "Y:").as_deref(), Some("proj/app"));
+        assert_eq!(relative_to("/mnt/c/a/b", "/mnt/c/").as_deref(), Some("a/b"));
+        assert_eq!(relative_to("Y:", "Y:").as_deref(), Some(""));
+        assert_eq!(relative_to("Z:/a", "Y:"), None);
     }
 
     #[test]

@@ -942,6 +942,7 @@ async fn handle_action(backend: Arc<Backend>, action: UiAction) {
                 project_path,
                 kind,
                 target_dir: Some(target_dir),
+                local_copy: false,
                 result,
             });
         }
@@ -956,6 +957,21 @@ async fn handle_action(backend: Arc<Backend>, action: UiAction) {
                 project_path,
                 kind,
                 target_dir: None,
+                local_copy: false,
+                result,
+            });
+        }
+        UiAction::CreateLocalWorkspace {
+            project_path,
+            kind,
+            local_dir,
+        } => {
+            let result = create_local_workspace(&backend, &project_path, &local_dir).await;
+            let _ = backend.tx.send(BackendEvent::BuildRedirectDone {
+                project_path,
+                kind,
+                target_dir: Some(local_dir),
+                local_copy: true,
                 result,
             });
         }
@@ -966,6 +982,58 @@ async fn handle_action(backend: Arc<Backend>, action: UiAction) {
 /// Helper used by the app to know which cache entry is displayed when forcing
 /// a refresh (kept here so the cache key type is referenced by the app layer).
 #[allow(dead_code)]
+/// Copies a cloud project to `local_dir` and keeps it synced back to the
+/// cloud, leaving `node_modules` out of both the copy and the sync.
+async fn create_local_workspace(
+    backend: &Arc<Backend>,
+    project: &str,
+    local_dir: &str,
+) -> Result<String, String> {
+    const SKIP: [&str; 1] = ["node_modules"];
+    let (remote, rel) = backend
+        .mounts
+        .active_mounts()
+        .into_iter()
+        .find_map(|m| {
+            rdrive_core::relative_to(project, &m.mount_point.to_string_lossy())
+                .map(|rel| (m.remote, rel))
+        })
+        .ok_or("O projeto não está num drive montado pelo Rdrive.")?;
+    let (src, dst) = (project.to_string(), local_dir.to_string());
+    let copied = tokio::task::spawn_blocking(move || {
+        rdrive_buildguard::copy_project(
+            std::path::Path::new(&src),
+            std::path::Path::new(&dst),
+            &SKIP,
+        )
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    let name = std::path::Path::new(local_dir)
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_default();
+    // Local -> cloud only: never delete cloud files the copy does not have.
+    backend
+        .sync
+        .create_pair_with_excludes(
+            name,
+            local_dir.to_string(),
+            remote.clone(),
+            rel,
+            true,
+            false,
+            false,
+            SKIP.iter().map(|s| s.to_string()).collect(),
+        )
+        .await?;
+    backend.cache.invalidate_remote(&remote);
+    Ok(format!(
+        "Cópia local criada em {local_dir} ({copied} arquivos) e sincronizada com a nuvem. \
+         Abra o projeto por lá e rode o npm install nela."
+    ))
+}
+
 pub fn listing_key(remote: &str, path: &str, category: rdrive_core::CloudCategory) -> CacheKey {
     CacheKey::listing(remote, path, category)
 }

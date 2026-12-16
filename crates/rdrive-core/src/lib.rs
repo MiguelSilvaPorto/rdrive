@@ -15,7 +15,7 @@ pub mod terabox;
 
 pub use actions::{PathTarget, UiAction};
 pub use build_redirect::{
-    classify_builder, is_under, project_key, project_slug, ArtifactKind, BuildRedirectPrompt,
+    classify_builder, is_under, relative_to, project_key, project_slug, ArtifactKind, BuildRedirectPrompt,
     BuildRedirectSettings, RedirectRecord,
 };
 pub use cloud_limits::{

@@ -20,10 +20,10 @@ fn explanation(kind: ArtifactKind) -> &'static str {
         }
         ArtifactKind::NodeModules => {
             "Instalar dependências direto na nuvem é muito lento: 'node_modules' tem \
-             dezenas de milhares de arquivos pequenos. O Rdrive pode manter só o \
-             'node_modules' no seu SSD/HD (por link de pasta). ATENÇÃO: alguns drives montados \
-             (como o WinFsp) não aceitam links; se falhar, trabalhe numa cópia local \
-             do projeto usando a Sincronização do Rdrive."
+             dezenas de milhares de arquivos pequenos. Opção 1: manter só o 'node_modules' \
+             no seu SSD/HD por link de pasta (drives como o WinFsp costumam recusar links). \
+             Opção 2 (funciona sempre): trabalhar numa cópia local do projeto, sem \
+             node_modules na nuvem; o Rdrive a sincroniza de volta para a nuvem."
         }
     }
 }
@@ -39,6 +39,7 @@ fn pick_folder(current: &str) -> Option<String> {
 enum PromptOutcome {
     None,
     Apply,
+    LocalCopy,
     Dismiss,
     Never,
 }
@@ -82,6 +83,25 @@ fn prompt_contents(ui: &mut egui::Ui, draft: &mut BuildPromptDraft, extra: usize
             }
         }
     });
+    if kind == ArtifactKind::NodeModules {
+        ui.add_space(6.0);
+        ui.label(
+            RichText::new("Ou trabalhe numa cópia local (sincroniza de volta para a nuvem)")
+                .small()
+                .color(theme::muted_color(dark)),
+        );
+        ui.horizontal(|ui| {
+            let w = (ui.available_width() - 40.0).max(120.0);
+            ui.add_sized([w, 24.0], egui::TextEdit::singleline(&mut draft.workspace_dir));
+            if icon_button(ui, ph::FOLDER_OPEN, "Escolher pasta da cópia...", BtnKind::Secondary)
+                .clicked()
+            {
+                if let Some(p) = pick_folder(&draft.workspace_dir) {
+                    draft.workspace_dir = p;
+                }
+            }
+        });
+    }
     ui.add_space(6.0);
     if let Some(err) = &draft.error {
         ui.add(
@@ -109,6 +129,19 @@ fn prompt_contents(ui: &mut egui::Ui, draft: &mut BuildPromptDraft, extra: usize
         if button_enabled(ui, label, BtnKind::Primary, ok).clicked() {
             outcome = PromptOutcome::Apply;
         }
+        if kind == ArtifactKind::NodeModules {
+            let ok = !draft.busy && !draft.workspace_dir.trim().is_empty();
+            if button_enabled(
+                ui,
+                format!("{}  Criar cópia local", ph::COPY),
+                BtnKind::Secondary,
+                ok,
+            )
+            .clicked()
+            {
+                outcome = PromptOutcome::LocalCopy;
+            }
+        }
         if button(ui, "Agora não", BtnKind::Secondary).clicked() {
             outcome = PromptOutcome::Dismiss;
         }
@@ -132,8 +165,8 @@ pub fn draw_prompt(ctx: &egui::Context, vm: &mut ViewModel, actions: &mut Vec<Ui
         let draft = &mut vm.build_prompts[0];
         let builder = egui::ViewportBuilder::default()
             .with_title("Rdrive — Compilação na nuvem detectada")
-            .with_inner_size([500.0, 400.0])
-            .with_min_inner_size([420.0, 340.0])
+            .with_inner_size([500.0, 470.0])
+            .with_min_inner_size([420.0, 420.0])
             .with_always_on_top()
             .with_minimize_button(false)
             .with_maximize_button(false);
@@ -170,6 +203,16 @@ pub fn draw_prompt(ctx: &egui::Context, vm: &mut ViewModel, actions: &mut Vec<Ui
                 project_path: d.prompt.project_path.clone(),
                 kind: d.prompt.kind,
                 target_dir: d.target_dir.trim().to_string(),
+            });
+        }
+        PromptOutcome::LocalCopy => {
+            let d = &mut vm.build_prompts[0];
+            d.busy = true;
+            d.error = None;
+            actions.push(UiAction::CreateLocalWorkspace {
+                project_path: d.prompt.project_path.clone(),
+                kind: d.prompt.kind,
+                local_dir: d.workspace_dir.trim().to_string(),
             });
         }
         PromptOutcome::Never => {
@@ -259,7 +302,15 @@ pub fn draw_settings_card(ui: &mut egui::Ui, vm: &mut ViewModel, actions: &mut V
                     ui.label(RichText::new(r.kind.label()).small().color(theme::muted_color(dark)));
                     ui.label(RichText::new(&r.project_path).small().monospace());
                     ui.label(RichText::new(format!("→ {}", r.target_dir)).small().color(theme::muted_color(dark)));
-                    if button(ui, "Desfazer", BtnKind::Ghost).clicked() {
+                    if r.local_copy {
+                        // The sync pair lives in the Sincronização page.
+                        if button(ui, "Remover da lista", BtnKind::Ghost).clicked() {
+                            vm.settings.build_redirect.redirects.retain(|x| x != &r);
+                            actions.push(UiAction::SaveSettings {
+                                settings: vm.settings.clone(),
+                            });
+                        }
+                    } else if button(ui, "Desfazer", BtnKind::Ghost).clicked() {
                         actions.push(UiAction::RemoveBuildRedirect {
                             project_path: r.project_path.clone(),
                             kind: r.kind,
