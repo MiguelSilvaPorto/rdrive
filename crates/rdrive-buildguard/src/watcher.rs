@@ -25,9 +25,9 @@ pub fn find_project_root(cwd: &Path, kind: ArtifactKind, mount_root: &str) -> Op
             .map(|c| c.contains(kind.workspace_hint()))
             .unwrap_or(false);
         if is_workspace {
-            return Some(dir.to_path_buf());
+            return Some(dir.components().collect());
         }
-        nearest.get_or_insert_with(|| dir.to_path_buf());
+        nearest.get_or_insert_with(|| dir.components().collect());
     }
     nearest
 }
