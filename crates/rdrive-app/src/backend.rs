@@ -94,7 +94,7 @@ impl Backend {
         if let Some(handle) = guard.as_ref() {
             handle.update_accounts(configs).await?;
         } else {
-            let handle = rdrive_terabox::BridgeHandle::start(configs).await?;
+            let handle = rdrive_terabox::BridgeHandle::start_persistent(configs).await?;
             *guard = Some(handle);
         }
         let handle = guard
@@ -173,8 +173,62 @@ impl Backend {
         let _ = self.tx.send(BackendEvent::Transfers(self.transfers.list()));
     }
 
+    /// Existing rclone mount processes are adopted across restarts/hot-swaps.
+    /// TeraBox mounts depend on the current local WebDAV bridge URL/token, so
+    /// remount them once the bridge is ready instead of leaving stale mounts
+    /// that fail every write/delete with EIO/hangs.
+    async fn remount_adopted_terabox_mounts(self: &Arc<Self>) {
+        let adopted = self.mounts.take_adopted();
+        if adopted.is_empty() {
+            return;
+        }
+        let terabox_names: std::collections::HashSet<String> = rdrive_rclone::terabox_remotes()
+            .await
+            .into_iter()
+            .map(|r| r.name)
+            .collect();
+        for remote in adopted {
+            if !terabox_names.contains(&remote) {
+                continue;
+            }
+            let previous = self.mounts.mount_point(&remote);
+            let settings = self.config.mount_settings(&remote);
+            if let Err(e) = self.mounts.unmount(&remote).await {
+                tracing::warn!("Falha ao desmontar TeraBox antigo '{remote}': {e}");
+                continue;
+            }
+            let mut effective = settings.clone();
+            let has_custom = effective
+                .custom_mount_point
+                .as_deref()
+                .map(|s| !s.trim().is_empty())
+                .unwrap_or(false);
+            if !has_custom {
+                if let Some(prev) = previous {
+                    effective.custom_mount_point = Some(prev.to_string_lossy().to_string());
+                }
+            }
+            let vfs = Backend::vfs_config_for(&settings);
+            self.cache.update_vfs_config(vfs.clone());
+            match self.mounts.mount(&remote, &effective, &vfs).await {
+                Ok(msg) => {
+                    self.toast(
+                        ToastKind::Info,
+                        format!("Montagem TeraBox '{remote}' reconectada ao bridge atual: {msg}"),
+                    );
+                }
+                Err(e) => {
+                    self.send_error(format!(
+                        "Falha ao reconectar montagem TeraBox '{remote}': {e}"
+                    ));
+                }
+            }
+        }
+    }
+
     pub async fn refresh_all(self: &Arc<Self>) {
         self.sync_terabox_bridge_or_error().await;
+        self.remount_adopted_terabox_mounts().await;
         self.sync.start_workers();
         self.refresh_environment().await;
         let providers = rdrive_rclone::list_providers().await;

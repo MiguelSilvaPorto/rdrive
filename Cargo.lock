@@ -3781,6 +3781,7 @@ dependencies = [
  "base64 0.22.1",
  "bytes",
  "chrono",
+ "dirs 5.0.1",
  "futures-util",
  "md5",
  "percent-encoding",

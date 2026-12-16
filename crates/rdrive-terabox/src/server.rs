@@ -35,9 +35,128 @@ pub struct BridgeHandle {
     task: tokio::task::JoinHandle<()>,
 }
 
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+struct BridgeIdentity {
+    port: u16,
+    token: String,
+}
+
+fn bridge_identity_path() -> std::path::PathBuf {
+    dirs::data_local_dir()
+        .or_else(dirs::config_dir)
+        .unwrap_or_else(std::env::temp_dir)
+        .join("rdrive")
+        .join("terabox-bridge.json")
+}
+
+fn save_bridge_identity(path: &std::path::Path, identity: &BridgeIdentity) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|e| format!("Criar {}: {e}", parent.display()))?;
+    }
+    let json = serde_json::to_string_pretty(identity)
+        .map_err(|e| format!("Serializar identidade da bridge: {e}"))?;
+    let tmp = path.with_extension("json.tmp");
+    std::fs::write(&tmp, json.as_bytes())
+        .map_err(|e| format!("Escrever {}: {e}", tmp.display()))?;
+    if std::fs::rename(&tmp, path).is_err() {
+        std::fs::copy(&tmp, path)
+            .map_err(|e| format!("Guardar {}: {e}", path.display()))?;
+        let _ = std::fs::remove_file(&tmp);
+    }
+    Ok(())
+}
+
 impl BridgeHandle {
     pub async fn start(accounts: HashMap<String, TeraBoxConfig>) -> Result<Self, String> {
         let token = uuid::Uuid::new_v4().simple().to_string();
+        Self::start_inner(accounts, 0, token).await
+    }
+
+    /// Starts the bridge using a stable port and token persisted in Rdrive's
+    /// data directory. Existing rclone mounts adopted across an app restart or
+    /// dev hot-swap keep pointing to the same WebDAV URL and remain usable.
+    pub async fn start_persistent(
+        accounts: HashMap<String, TeraBoxConfig>,
+    ) -> Result<Self, String> {
+        let path = bridge_identity_path();
+        let saved = std::fs::read_to_string(&path)
+            .ok()
+            .and_then(|s| serde_json::from_str::<BridgeIdentity>(&s).ok())
+            .filter(|id| !id.token.is_empty());
+        let token = saved
+            .as_ref()
+            .map(|id| id.token.clone())
+            .unwrap_or_else(|| uuid::Uuid::new_v4().simple().to_string());
+        let saved_port = saved.as_ref().map(|id| id.port).filter(|p| *p != 0);
+        let mut chosen_listener: Option<tokio::net::TcpListener> = None;
+        let mut chosen_port = 0u16;
+        if let Some(port) = saved_port {
+            // During dev hot-swap the previous process may still be releasing
+            // the port for a short moment; retry before falling back.
+            for attempt in 0..30u32 {
+                match tokio::net::TcpListener::bind(("127.0.0.1", port)).await {
+                    Ok(listener) => {
+                        chosen_listener = Some(listener);
+                        chosen_port = port;
+                        break;
+                    }
+                    Err(_) if attempt < 29 => {
+                        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+                    }
+                    Err(_) => break,
+                }
+            }
+        }
+        let listener = match chosen_listener {
+            Some(l) => l,
+            None => tokio::net::TcpListener::bind(("127.0.0.1", 0))
+                .await
+                .map_err(|e| format!("Falha ao abrir a bridge WebDAV local: {e}"))?,
+        };
+        if chosen_port == 0 {
+            chosen_port = listener
+                .local_addr()
+                .map_err(|e| format!("Endereço da bridge WebDAV: {e}"))?
+                .port();
+            if saved_port.is_some() {
+                tracing::warn!(
+                    "Porta da bridge TeraBox anterior indisponível; a usar porta {} (montagens antigas serão reconectadas se possível).",
+                    chosen_port
+                );
+            }
+        }
+        let identity = BridgeIdentity {
+            port: chosen_port,
+            token: token.clone(),
+        };
+        if save_bridge_identity(&path, &identity).is_err() {
+            tracing::warn!("Não foi possível persistir a identidade da bridge TeraBox.");
+        }
+        Self::start_with_listener(accounts, listener, chosen_port, token).await
+    }
+
+    async fn start_inner(
+        accounts: HashMap<String, TeraBoxConfig>,
+        port: u16,
+        token: String,
+    ) -> Result<Self, String> {
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", port))
+            .await
+            .map_err(|e| format!("Falha ao abrir a bridge WebDAV local: {e}"))?;
+        let actual_port = listener
+            .local_addr()
+            .map_err(|e| format!("Endereço da bridge WebDAV: {e}"))?
+            .port();
+        Self::start_with_listener(accounts, listener, actual_port, token).await
+    }
+
+    async fn start_with_listener(
+        accounts: HashMap<String, TeraBoxConfig>,
+        listener: tokio::net::TcpListener,
+        port: u16,
+        token: String,
+    ) -> Result<Self, String> {
         let state = Arc::new(BridgeState {
             token: token.clone(),
             accounts: RwLock::new(build_accounts(accounts)?),
@@ -45,13 +164,6 @@ impl BridgeHandle {
         let app = Router::new()
             .fallback(handle_request)
             .with_state(state.clone());
-        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
-            .await
-            .map_err(|e| format!("Falha ao abrir a bridge WebDAV local: {e}"))?;
-        let port = listener
-            .local_addr()
-            .map_err(|e| format!("Endereço da bridge WebDAV: {e}"))?
-            .port();
         let task = tokio::spawn(async move {
             if let Err(e) = axum::serve(listener, app).await {
                 tracing::warn!("Bridge WebDAV TeraBox terminou: {e}");

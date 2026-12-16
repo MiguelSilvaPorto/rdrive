@@ -7,7 +7,7 @@
 
 use rdrive_cache::VfsCacheConfig;
 use rdrive_core::{MountSettings, RemoteDrive};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::Mutex;
@@ -38,6 +38,9 @@ pub struct ActiveMount {
 pub struct MountManager {
     inner: Mutex<HashMap<String, ActiveMount>>,
     state_path: PathBuf,
+    /// Remotes whose mount processes were adopted from a previous app process
+    /// (restart or dev hot-swap) rather than started by this instance.
+    adopted: Mutex<HashSet<String>>,
 }
 
 impl Default for MountManager {
@@ -85,10 +88,12 @@ impl MountManager {
     pub fn new() -> Self {
         let state_path = mount_state_path();
         let mut map = HashMap::new();
+        let mut adopted = HashSet::new();
         if let Ok(content) = std::fs::read_to_string(&state_path) {
             if let Ok(list) = serde_json::from_str::<Vec<ActiveMount>>(&content) {
                 for entry in list {
                     if process_alive(entry.pid) {
+                        adopted.insert(entry.remote.clone());
                         map.insert(entry.remote.clone(), entry);
                     }
                 }
@@ -97,7 +102,15 @@ impl MountManager {
         Self {
             inner: Mutex::new(map),
             state_path,
+            adopted: Mutex::new(adopted),
         }
+    }
+
+    /// Returns and clears the list of mounts adopted from a previous process.
+    pub fn take_adopted(&self) -> Vec<String> {
+        let mut set = self.adopted.lock().unwrap();
+        let list: Vec<String> = set.drain().collect();
+        list
     }
 
     fn persist_locked(state_path: &Path, map: &HashMap<String, ActiveMount>) {

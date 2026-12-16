@@ -82,4 +82,9 @@ sessão). Quando expirar, as operações falham com erro de autenticação:
 - O cliente Rust tenta novamente pedidos de rede que falhem/timeout e preserva
   a data de modificação das pastas na listagem WebDAV (o backend Go original
   devolvia datas vazias nas pastas).
+- A bridge WebDAV usa porta e token persistentes (`%LOCALAPPDATA%\rdrive\terabox-bridge.json`)
+  para que montagens adotadas após reinício/hot-swap continuem a funcionar; ao
+  arrancar, montagens TeraBox adoptadas de um processo anterior são desmontadas
+  e remontadas automaticamente com a configuração atual do bridge (evita
+  montagens “fantasma” com EIO/eliminações penduradas).
 - Ver também `docs/OAUTH_BRANDING.md` para credenciais próprias noutros provedores.
