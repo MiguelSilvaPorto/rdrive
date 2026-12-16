@@ -276,6 +276,8 @@ pub struct BuildPromptDraft {
     /// Editable local destination for the artifacts.
     pub target_dir: String,
     pub busy: bool,
+    /// Last failure, shown inside the pop-up (the main window may be hidden).
+    pub error: Option<String>,
 }
 
 pub struct ViewModel {
@@ -670,6 +672,7 @@ impl ViewModel {
                         target_dir: prompt.suggested_dir.clone(),
                         prompt,
                         busy: false,
+                        error: None,
                     });
                     self.wants_attention = true;
                 }
@@ -700,10 +703,11 @@ impl ViewModel {
                         });
                     }
                     Err(e) => {
-                        self.toast(ToastKind::Error, e);
+                        self.toast(ToastKind::Error, e.clone());
                         for d in self.build_prompts.iter_mut() {
                             if same(&d.prompt.project_path, d.prompt.kind) {
                                 d.busy = false;
+                                d.error = Some(e.clone());
                             }
                         }
                     }

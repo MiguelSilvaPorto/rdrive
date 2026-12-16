@@ -83,6 +83,15 @@ fn prompt_contents(ui: &mut egui::Ui, draft: &mut BuildPromptDraft, extra: usize
         }
     });
     ui.add_space(6.0);
+    if let Some(err) = &draft.error {
+        ui.add(
+            egui::Label::new(
+                RichText::new(format!("{}  {err}", ph::WARNING)).color(theme::danger_color(dark)),
+            )
+            .wrap(),
+        );
+        ui.add_space(6.0);
+    }
     if extra > 0 {
         ui.label(
             RichText::new(format!("Mais {extra} projeto(s) aguardando."))
@@ -123,8 +132,8 @@ pub fn draw_prompt(ctx: &egui::Context, vm: &mut ViewModel, actions: &mut Vec<Ui
         let draft = &mut vm.build_prompts[0];
         let builder = egui::ViewportBuilder::default()
             .with_title("Rdrive — Compilação na nuvem detectada")
-            .with_inner_size([500.0, 330.0])
-            .with_min_inner_size([420.0, 300.0])
+            .with_inner_size([500.0, 400.0])
+            .with_min_inner_size([420.0, 340.0])
             .with_always_on_top()
             .with_minimize_button(false)
             .with_maximize_button(false);
@@ -156,6 +165,7 @@ pub fn draw_prompt(ctx: &egui::Context, vm: &mut ViewModel, actions: &mut Vec<Ui
         PromptOutcome::Apply => {
             let d = &mut vm.build_prompts[0];
             d.busy = true;
+            d.error = None;
             actions.push(UiAction::ApplyBuildRedirect {
                 project_path: d.prompt.project_path.clone(),
                 kind: d.prompt.kind,
